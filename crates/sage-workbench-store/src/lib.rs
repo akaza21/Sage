@@ -158,7 +158,7 @@ pub use settings_store::pull_requests::{
 pub use settings_store::remote_hosts::{
     IdleShutdownPolicy, MAX_REMOTE_HOSTS, RemoteHostArch, RemoteHostOsKind, RemoteHostRecord,
     RemoteHostRoute, RemoteHostSshTarget, RemoteHostSummaryCache, RemoteHostsPreferences,
-    SharingPreferences,
+    SharingPreferences, TerminalLocalEchoMode,
 };
 pub use settings_store::remote_hosts_threads::{MAX_KEPT_THREADS, MAX_KEPT_THREADS_JSON_BYTES};
 pub use settings_store::review_snapshots::{

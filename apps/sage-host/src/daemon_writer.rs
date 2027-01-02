@@ -5,16 +5,17 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use sage_host_protocol::event::SequencedHostEvent;
 use sage_host_protocol::frame::WireFrame;
+use sage_host_protocol::wire_turbo::WireCodecConfig;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Notify, mpsc::error::TryRecvError, watch};
 
 use crate::byte_queue::QueuedItem;
-use crate::daemon_lanes::{OutboundReceivers, encode_outbound_frame};
+use crate::daemon_lanes::{OutboundFrame, OutboundReceivers, encode_outbound_frame};
 use crate::daemon_queue::ClientEventQueue;
 use crate::daemon_wire::ClientWriter;
 
 enum OutboundNext {
-    Queued(QueuedItem<String>),
+    Queued(QueuedItem<OutboundFrame>),
     Event(Box<SequencedHostEvent>),
 }
 
@@ -64,7 +65,7 @@ fn try_pop_fair(
 
 pub(crate) async fn run_client_writer<S>(
     mut writer: ClientWriter<S>,
-    allow_48k: bool,
+    wire_cfg: WireCodecConfig,
     mut receivers: OutboundReceivers,
     mut replay_pending: VecDeque<SequencedHostEvent>,
     writer_queue: Arc<Mutex<ClientEventQueue>>,
@@ -122,8 +123,8 @@ pub(crate) async fn run_client_writer<S>(
         };
         match outbound {
             OutboundNext::Queued(item) => {
-                let (json, _byte_guard) = item.into_value_and_guard();
-                if writer.write_encoded_json(json, allow_48k).await.is_err() {
+                let (frame, _byte_guard) = item.into_value_and_guard();
+                if writer.write_outbound(frame, wire_cfg).await.is_err() {
                     break;
                 }
             }
@@ -133,8 +134,8 @@ pub(crate) async fn run_client_writer<S>(
                     seq: seq_ev.seq,
                     event: seq_ev.event,
                 };
-                if let Some(json) = encode_outbound_frame(frame)
-                    && writer.write_encoded_json(json, allow_48k).await.is_err()
+                if let Some(frame) = encode_outbound_frame(frame)
+                    && writer.write_outbound(frame, wire_cfg).await.is_err()
                 {
                     break;
                 }

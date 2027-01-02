@@ -18,6 +18,7 @@ use super::events::{
     TerminalEventListener, TerminalUiEvent, admit_osc52_clipboard_write, friendly_shell_name,
 };
 use super::links::RemoteOsc7Scanner;
+use super::local_echo::LocalEchoPredictor;
 use super::pty::{PtyClient, ShellAccess, SpawnedShell, spawn_shell};
 use super::registry::TerminalSlot;
 use super::session_title::{
@@ -47,6 +48,7 @@ pub(super) struct TerminalTab {
     pub(super) term: Term<TerminalEventListener>,
     listener: TerminalEventListener,
     parser: Processor,
+    pub(super) local_echo: LocalEchoPredictor,
     pub(super) ended: bool,
     pub(super) bell_active: bool,
     pub(super) follow_up: Option<TerminalCommandFollowUp>,
@@ -268,6 +270,7 @@ impl TerminalDock {
                 dock.registry.mark_ended(tab_id);
                 let follow_up = dock.sessions.get_mut(&tab_id).and_then(|tab| {
                     tab.ended = true;
+                    tab.local_echo.reset();
                     // Release exited PTY handle and worker tasks immediately while keeping
                     // read-only scrollback visible until tab close (#1438).
                     tab.pty = None;
@@ -299,6 +302,7 @@ impl TerminalDock {
         if !typed.is_empty() || queued_to_run.is_some() {
             self.mark_tab_used(tab_id);
         }
+        let echo_reset = shell.pty.echo_reset_flag();
         let tab = TerminalTab {
             host_id: shell.host_id,
             os_kind: shell.os_kind,
@@ -315,6 +319,7 @@ impl TerminalDock {
             term: Term::new(config, &size, listener.clone()),
             listener,
             parser: Processor::new(),
+            local_echo: LocalEchoPredictor::new(!shell.host_id.is_local(), echo_reset),
             ended: false,
             bell_active: false,
             follow_up: pending_cmd.and_then(|p| p.follow_up),
@@ -352,6 +357,7 @@ impl TerminalDock {
         let is_header_changed = header != tab.header();
         let (is_focused, last, now) =
             (self.terminal_focused, self.last_osc52_write, Instant::now());
+        self.reconcile_local_echo_output(tab_id, bytes, now, cx);
         if let Some(text) = copied
             && admit_osc52_clipboard_write(is_visible, is_focused, is_active, last, now)
         {
@@ -375,6 +381,7 @@ impl TerminalDock {
             && tab.size() != size
         {
             tab.term.resize(size);
+            tab.local_echo.reset();
             if let Some(pty) = tab.pty.as_ref() {
                 pty.resize(size);
             }

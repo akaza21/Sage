@@ -17,10 +17,12 @@ pub(crate) mod child_coalesce;
 pub(crate) mod child_threads;
 pub(crate) mod file_pairs;
 pub(crate) mod scope;
+pub(crate) mod stream_delta;
 pub(crate) mod terminal_reason;
 pub(crate) mod turns;
 pub(crate) mod usage;
 
+pub use stream_delta::{CommittedStreamText, CommittedStreamTextKind};
 pub(crate) use terminal_reason::TurnTerminalReasonCommand;
 pub(crate) use usage::TurnSpendCommand;
 pub(crate) use usage::collect_provider_turn_spends;
@@ -176,6 +178,11 @@ pub struct AdapterBatchMutation {
     turn_cursor: AdapterTurnCursor,
     /// The chat's child projection epoch when this batch advanced it.
     pub child_projection_epoch: Option<u64>,
+    /// Committed streaming text/thought updates captured without extra SQLite reads.
+    pub stream_delta_updates: Vec<CommittedStreamText>,
+    /// True iff every applied mutation in this batch was an in-place streaming update
+    /// to an existing primary `Text` or `ThoughtSummary` item on a non-terminal turn.
+    pub text_delta_only: bool,
 }
 
 impl AdapterBatchMutation {
@@ -271,7 +278,13 @@ pub(super) fn apply_adapter_inbound_batch_in(
     };
     let user_cancelled = terminal_reason::contains_user_cancel_terminal(&command.events)
         && scope::has_durable_user_cancel_intent(transaction, &command.owner)?;
-    let mut applied = file_pairs::apply_events(transaction, &command.owner, &command.events)?;
+    let mut capture = stream_delta::StreamDeltaCapture::for_batch(
+        command.owner.owner.chat_id.as_str(),
+        command.events.len(),
+        user_cancelled,
+    );
+    let mut applied =
+        file_pairs::apply_events(transaction, &command.owner, &command.events, &mut capture)?;
     let turn_cursor = turns::cursor(transaction, &command.owner)?;
     if user_cancelled && terminal_reason::user_cancel_terminal(turn_cursor.state()) {
         applied |= terminal_reason::apply(
@@ -291,15 +304,20 @@ pub(super) fn apply_adapter_inbound_batch_in(
         Some(before) => Some(child_epoch()?).filter(|after| *after != before),
         None => None,
     };
+    let batch_applied = applied || projection != initial;
+    let (stream_delta_updates, text_delta_only) =
+        capture.finish(batch_applied, turn_cursor.state().is_terminal());
     Ok(AdapterBatchMutation {
         projection_revision: projection,
-        disposition: if applied || projection != initial {
+        disposition: if batch_applied {
             MutationDisposition::Applied
         } else {
             MutationDisposition::Duplicate
         },
         turn_cursor,
         child_projection_epoch,
+        stream_delta_updates,
+        text_delta_only,
     })
 }
 
@@ -307,7 +325,11 @@ fn apply_event(
     transaction: &Transaction<'_>,
     owner: &AdapterStoreOwner,
     event: &AdapterInboundEvent,
+    capture: &mut stream_delta::StreamDeltaCapture,
 ) -> Result<bool, StoreError> {
+    if !matches!(event, AdapterInboundEvent::Item(_)) {
+        capture.mark_non_delta();
+    }
     match event {
         AdapterInboundEvent::Turn {
             native_turn_id,
@@ -328,14 +350,12 @@ fn apply_event(
                 command.payload,
                 sage_acp_protocol::intent::NormalizedPayload::FileChangeDiff { .. }
             ) {
+                capture.mark_non_delta();
                 return super::snapshots::apply_summary_in(transaction, command);
             }
-            Ok(
-                super::item_ingress::apply_item_ingress_in(transaction, command)?
-                    .entity
-                    .disposition
-                    == MutationDisposition::Applied,
-            )
+            let mutation = super::item_ingress::apply_item_ingress_in(transaction, command)?;
+            capture.record_item(command, &mutation);
+            Ok(mutation.entity.disposition == MutationDisposition::Applied)
         }
         AdapterInboundEvent::ChildThreadItem {
             item,

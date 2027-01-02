@@ -1,12 +1,12 @@
 //! Bounded 512-event replay ring buffer and 256-event / 4 MiB per-client shedding queue.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use sage_core::encoded_len::encoded_len;
 use sage_core::sync::lock;
-use sage_host_protocol::event::{HostEvent, SequencedHostEvent};
+use sage_host_protocol::event::{HostEvent, MAX_STREAM_DELTA_BYTES, SequencedHostEvent};
 use sage_host_runtime::local_engine::LocalHostEngine;
 use tokio::sync::{Notify, watch};
 use uuid::Uuid;
@@ -20,6 +20,35 @@ pub(crate) struct ClientHandle {
     pub(crate) event_notify: Arc<Notify>,
     /// The hash of its token when it is a paired device.
     pub(crate) device: Option<String>,
+    pub(crate) supports_stream_delta: bool,
+    shown_chats: Arc<Mutex<HashSet<String>>>,
+}
+
+impl ClientHandle {
+    pub(crate) fn new(
+        events: Arc<Mutex<ClientEventQueue>>,
+        event_notify: Arc<Notify>,
+        device: Option<String>,
+        supports_stream_delta: bool,
+    ) -> Self {
+        Self {
+            events,
+            event_notify,
+            device,
+            supports_stream_delta,
+            shown_chats: Arc::new(Mutex::new(HashSet::new())),
+        }
+    }
+
+    pub(crate) fn shows_chat(&self, chat_id: &str) -> bool {
+        lock(&self.shown_chats).contains(chat_id)
+    }
+
+    pub(crate) fn set_shown_chats(&self, chat_ids: &[String]) {
+        let mut shown = lock(&self.shown_chats);
+        shown.clear();
+        shown.extend(chat_ids.iter().cloned());
+    }
 }
 
 #[derive(Default)]
@@ -73,6 +102,21 @@ impl DaemonState {
 
     pub(crate) fn device_of(&self, client_id: &str) -> Option<String> {
         lock(&self.clients).get(client_id)?.device.clone()
+    }
+
+    pub(crate) fn set_client_shown_chats(&self, client_id: &str, chat_ids: &[String]) {
+        let supports_stream_delta = {
+            let clients = lock(&self.clients);
+            let Some(client) = clients.get(client_id) else {
+                return;
+            };
+            client.set_shown_chats(chat_ids);
+            client.supports_stream_delta
+        };
+        sage_acp_core::visibility::set_client_stream_delta_capable(
+            client_id,
+            supports_stream_delta,
+        );
     }
 
     pub(crate) fn connected_client_count(&self) -> u32 {
@@ -160,6 +204,9 @@ impl EventRingBuffer {
     }
 
     pub fn push(&mut self, event: SequencedHostEvent) {
+        if matches!(event.event, HostEvent::ChatStreamDelta(_)) {
+            return;
+        }
         let size = estimate_event_bytes(&event);
         self.latest_seq = self.latest_seq.max(event.seq);
         if size > MAX_RING_BYTES {
@@ -221,13 +268,35 @@ impl ClientEventQueue {
     }
 
     pub fn push(&mut self, event: SequencedHostEvent) {
+        if let HostEvent::ChatStreamDelta(ref delta) = event.event
+            && (delta.delta_text.is_empty() || delta.delta_text.len() > MAX_STREAM_DELTA_BYTES)
+        {
+            return;
+        }
         self.event_log_id = event.event_log_id;
         self.last_seq = self.last_seq.max(event.seq);
-        let size = estimate_event_bytes(&event);
 
         if self.needs_resync && is_coalescable(&event.event) {
             return;
         }
+        if let HostEvent::ChatStreamDelta(ref incoming) = event.event
+            && let Some((back_ev, back_size)) = self.entries.back_mut()
+            && let HostEvent::ChatStreamDelta(ref mut tail) = back_ev.event
+            && tail.try_merge(incoming)
+        {
+            let new_size = estimate_event_bytes(back_ev);
+            self.total_bytes = self
+                .total_bytes
+                .saturating_sub(*back_size)
+                .saturating_add(new_size);
+            *back_size = new_size;
+            if self.total_bytes > MAX_CLIENT_EVENT_BYTES {
+                self.shed_coalescable();
+                self.needs_resync = true;
+            }
+            return;
+        }
+        let size = estimate_event_bytes(&event);
         if self.entries.len() >= MAX_CLIENT_EVENTS
             || self.total_bytes.saturating_add(size) > MAX_CLIENT_EVENT_BYTES
         {
@@ -285,6 +354,7 @@ fn is_coalescable(event: &HostEvent) -> bool {
     matches!(
         event,
         HostEvent::ProjectionChanged { .. }
+            | HostEvent::ChatStreamDelta(_)
             | HostEvent::ArtifactsChanged { .. }
             | HostEvent::SubthreadsChanged { .. }
             | HostEvent::OpenRequestsChanged

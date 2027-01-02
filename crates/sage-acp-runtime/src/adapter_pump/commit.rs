@@ -97,11 +97,16 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 break;
             }
         }
-        if let Some(receipt) = committed {
+        if let Some(mut receipt) = committed {
+            let (stream_deltas, text_delta_only) = receipt.take_stream_deltas();
+            for delta in stream_deltas {
+                self.publisher.publish_stream_delta(delta);
+            }
             self.publish_projection(
                 receipt.projection_revision,
                 receipt.child_projection_epoch.unwrap_or(0),
                 turn_notice,
+                text_delta_only,
             )?;
         }
         queued
@@ -111,7 +116,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         &mut self,
         projection_revision: ProjectionRevision,
     ) -> Result<(), AdapterPumpError> {
-        self.publish_projection(projection_revision, 0, TurnNotice::None)
+        self.publish_projection(projection_revision, 0, TurnNotice::None, false)
     }
 
     fn publish_projection(
@@ -119,10 +124,11 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         projection_revision: ProjectionRevision,
         child_projection_epoch: u64,
         turn_notice: TurnNotice,
+        text_delta_only: bool,
     ) -> Result<(), AdapterPumpError> {
         let disposition = self
             .publisher
-            .publish_committed_with(
+            .publish_committed_with_delta_hint(
                 sage_acp_core::ProjectionChangedV1 {
                     child_projection_epoch,
                     ..sage_acp_core::ProjectionChangedV1::for_owner(
@@ -131,6 +137,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                     )
                 },
                 turn_notice,
+                text_delta_only,
             )
             .map_err(|_| {
                 self.projection_recovery_required = true;

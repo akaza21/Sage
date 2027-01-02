@@ -14,6 +14,8 @@ pub struct JournalReceipt {
     turn_cursor: AdapterTurnCursor,
     pub child_projection_epoch: Option<u64>,
     applied: bool,
+    stream_deltas: Vec<crate::StreamTextDelta>,
+    text_delta_only: bool,
 }
 
 impl JournalReceipt {
@@ -26,6 +28,8 @@ impl JournalReceipt {
             turn_cursor,
             child_projection_epoch: None,
             applied: true,
+            stream_deltas: Vec::new(),
+            text_delta_only: false,
         }
     }
 
@@ -41,6 +45,31 @@ impl JournalReceipt {
     pub(crate) fn with_child_projection_epoch(mut self, epoch: Option<u64>) -> Self {
         self.child_projection_epoch = epoch;
         self
+    }
+
+    pub(crate) fn with_stream_deltas(
+        mut self,
+        stream_deltas: Vec<crate::StreamTextDelta>,
+        text_delta_only: bool,
+    ) -> Self {
+        self.stream_deltas = stream_deltas;
+        self.text_delta_only = text_delta_only;
+        self
+    }
+
+    pub(crate) fn take_stream_deltas(&mut self) -> (Vec<crate::StreamTextDelta>, bool) {
+        (
+            std::mem::take(&mut self.stream_deltas),
+            self.text_delta_only,
+        )
+    }
+
+    pub fn stream_deltas(&self) -> &[crate::StreamTextDelta] {
+        &self.stream_deltas
+    }
+
+    pub fn text_delta_only(&self) -> bool {
+        self.text_delta_only
     }
 
     pub fn turn_cursor(&self) -> &AdapterTurnCursor {

@@ -3,10 +3,11 @@
 use std::io::IoSlice;
 
 use sage_host_protocol::codec::{
-    CodecError, FramePartAssembler, FramePartSlice, WireFrameBytes, decode_frame_bytes,
-    decode_length_prefixed_header, encode_frame, iter_socket_frame_parts, validate_frame_len,
+    CodecError, FramePartAssembler, FramePartSlice, WireFrameBytes, decode_length_prefixed_header,
+    encode_frame, iter_socket_frame_parts,
 };
 use sage_host_protocol::frame::{MAX_UPLOAD_FRAME_BYTES, SOCKET_FRAME_PART_BYTES, WireFrame};
+use sage_host_protocol::wire_turbo::{WireCodecConfig, push_stream_packet};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use super::IpcError;
@@ -24,6 +25,7 @@ pub async fn read_wire_frame_measured<R: AsyncRead + Unpin>(
     reader: &mut R,
     assembler: &mut FramePartAssembler,
 ) -> Result<Option<(WireFrame, WireFrameBytes)>, IpcError> {
+    let cfg = WireCodecConfig::handshake(true);
     loop {
         let mut header = [0_u8; 4];
         match reader.read_exact(&mut header).await {
@@ -52,24 +54,9 @@ pub async fn read_wire_frame_measured<R: AsyncRead + Unpin>(
             assembler.reset();
             return Err(IpcError::Io(err));
         }
-        let Some((completed, stats)) = assembler.push_part_measured(&payload, 4)? else {
-            continue;
-        };
-        let frame = match decode_frame_bytes(&completed, MAX_UPLOAD_FRAME_BYTES) {
-            Ok(frame) => frame,
-            Err(err) => {
-                assembler.reset();
-                return Err(IpcError::Codec(err));
-            }
-        };
-        if let Err(err) = validate_frame_len(
-            u32::try_from(completed.len()).unwrap_or(u32::MAX),
-            frame.max_frame_bytes(),
-        ) {
-            assembler.reset();
-            return Err(IpcError::Codec(err));
+        if let Some(decoded) = push_stream_packet(assembler, &payload, 4, cfg)? {
+            return Ok(Some(decoded));
         }
-        return Ok(Some((frame, stats)));
     }
 }
 

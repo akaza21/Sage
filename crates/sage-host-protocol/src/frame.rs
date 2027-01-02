@@ -115,6 +115,12 @@ pub struct ClientCapabilities {
     pub action_trace: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub compact_editor_save: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub frame_compression: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub binary_stream_frames: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chat_stream_delta: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,6 +162,12 @@ pub struct HostCapabilities {
     pub terminal_write_batch: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pull_request_body_preview: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub frame_compression: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub binary_stream_frames: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chat_stream_delta: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

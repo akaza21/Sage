@@ -84,6 +84,7 @@ pub(super) fn spawn_remote_workers(
     runtime: &BackendRuntime,
     host_id: HostId,
     handle: u64,
+    echo_reset_flag: Arc<AtomicBool>,
 ) -> (mpsc::Sender<Vec<u8>>, Option<TerminalResizeSender>) {
     let (write_tx, mut write_rx) = mpsc::channel::<Vec<u8>>(64);
     let worker_rt = runtime.clone();
@@ -106,6 +107,7 @@ pub(super) fn spawn_remote_workers(
             {
                 // Discard queued unsent input — never silently resend after reconnect (#1417).
                 while write_rx.try_recv().is_ok() {}
+                echo_reset_flag.store(true, Ordering::Release);
                 if !notified_disconnect {
                     notified_disconnect = true;
                     worker_rt.emit(BackendEvent::Toast {

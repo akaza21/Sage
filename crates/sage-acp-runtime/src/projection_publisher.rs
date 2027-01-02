@@ -2,7 +2,9 @@ use sage_acp_core::ProjectionChangedV1;
 
 #[cfg(any(test, feature = "test-support"))]
 use super::{MailboxError, ProjectionMailbox, PublishDisposition};
-use super::{NotificationRecovery, ProjectionNotifier, PublishError, PublishOutcome};
+use super::{
+    NotificationRecovery, ProjectionNotifier, PublishError, PublishOutcome, StreamTextDelta,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TurnNotice {
@@ -47,6 +49,17 @@ pub trait ProjectionPublisher: Send + Sync {
     ) -> Result<ProjectionPublishStatus, ProjectionPublishError> {
         self.publish_committed(event)
     }
+
+    fn publish_stream_delta(&self, _delta: StreamTextDelta) {}
+
+    fn publish_committed_with_delta_hint(
+        &self,
+        event: ProjectionChangedV1,
+        turn_notice: TurnNotice,
+        _text_delta_only: bool,
+    ) -> Result<ProjectionPublishStatus, ProjectionPublishError> {
+        self.publish_committed_with(event, turn_notice)
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -79,6 +92,26 @@ impl ProjectionPublisher for ProjectionNotifier {
         ProjectionNotifier::publish_committed_with(self, event, turn_notice)
             .map(notifier_status)
             .map_err(notifier_error)
+    }
+
+    fn publish_stream_delta(&self, delta: StreamTextDelta) {
+        ProjectionNotifier::publish_stream_delta(self, delta);
+    }
+
+    fn publish_committed_with_delta_hint(
+        &self,
+        event: ProjectionChangedV1,
+        turn_notice: TurnNotice,
+        text_delta_only: bool,
+    ) -> Result<ProjectionPublishStatus, ProjectionPublishError> {
+        ProjectionNotifier::publish_committed_with_delta_hint(
+            self,
+            event,
+            turn_notice,
+            text_delta_only,
+        )
+        .map(notifier_status)
+        .map_err(notifier_error)
     }
 }
 

@@ -66,7 +66,7 @@ pub use store::adapter_batch::usage::TurnSpendCommand;
 pub use store::adapter_batch::{
     AdapterActivityItemCommand, AdapterBatchMutation, AdapterInboundBatchCommand,
     AdapterInboundEvent, AdapterStoreOwner, AdapterTurnCursor, ChildLiveItemCommand,
-    TurnUsageSnapshotCommand,
+    CommittedStreamText, CommittedStreamTextKind, TurnUsageSnapshotCommand,
 };
 pub use store::agent_writes::{
     AgentWrites, BetweenTurns, FileKey, HEADROOM_PERCENT, agent_writes,

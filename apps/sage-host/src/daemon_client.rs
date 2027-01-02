@@ -8,7 +8,10 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use sage_host_protocol::codec::FramePartAssembler;
-use sage_host_protocol::frame::{MAX_UPLOAD_FRAME_BYTES, PROTOCOL_VERSION, WireFrame};
+use sage_host_protocol::frame::{
+    HostCapabilities, MAX_UPLOAD_FRAME_BYTES, PROTOCOL_VERSION, WireFrame,
+};
+use sage_host_protocol::wire_turbo::WireCodecConfig;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Notify, watch};
 use tokio_tungstenite::WebSocketStream;
@@ -87,10 +90,14 @@ async fn serve_client<S>(
             () = until => {}
         }
     });
+    let handshake_read_cfg = WireCodecConfig::handshake(true);
     let hello = tokio::select! {
         biased;
         () = &mut until => return,
-        hello = tokio::time::timeout(HELLO_LIMIT, reader.read_frame(&mut assembler)) => hello,
+        hello = tokio::time::timeout(
+            HELLO_LIMIT,
+            reader.read_frame(&mut assembler, handshake_read_cfg),
+        ) => hello,
     };
     let Ok(Ok(Some(hello))) = hello else {
         return;
@@ -106,12 +113,19 @@ async fn serve_client<S>(
     else {
         return;
     };
+    let host_capabilities = state.engine.capabilities(tailscale_serve);
     if protocol_version != PROTOCOL_VERSION {
-        let ack = hello_ack(&state, tailscale_serve, 0, false);
-        let _ = writer.write_frame(&ack, false).await;
+        let ack = hello_ack(&state, host_capabilities, 0, false);
+        let _ = writer
+            .write_frame(&ack, WireCodecConfig::handshake(false))
+            .await;
         return;
     }
 
+    let wire_cfg =
+        WireCodecConfig::negotiate(client_capabilities, host_capabilities, reader.is_ws());
+    let supports_stream_delta =
+        client_capabilities.chat_stream_delta && host_capabilities.chat_stream_delta;
     let event_log_id = state.engine.event_log_id();
     let conn_id = NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed);
     let event_queue = Arc::new(std::sync::Mutex::new(ClientEventQueue::new(event_log_id)));
@@ -134,11 +148,12 @@ async fn serve_client<S>(
         tracing::debug!(%client_id, conn_id, count = clients.len() + 1, "client connected");
         clients.insert(
             client_id.clone(),
-            ClientHandle {
-                events: Arc::clone(&event_queue),
-                event_notify: Arc::clone(&event_notify),
+            ClientHandle::new(
+                Arc::clone(&event_queue),
+                Arc::clone(&event_notify),
                 device,
-            },
+                supports_stream_delta,
+            ),
         );
         state.engine.connect_client(&client_id);
         drop(clients);
@@ -147,19 +162,27 @@ async fn serve_client<S>(
     };
     drop(handshake_guard);
 
-    let ack = hello_ack(&state, tailscale_serve, resume_event_seq, replay_available);
-    let allow_48k = client_capabilities.frame_parts_48k;
-    if writer.write_frame(&ack, allow_48k).await.is_err() {
+    let ack = hello_ack(
+        &state,
+        host_capabilities,
+        resume_event_seq,
+        replay_available,
+    );
+    if writer
+        .write_frame(&ack, WireCodecConfig::handshake(wire_cfg.allow_48k_parts))
+        .await
+        .is_err()
+    {
         remove_client(&state, &client_id, conn_id, &event_notify);
         return;
     }
     event_notify.notify_one();
 
-    let (lanes, receivers) = outbound_lanes();
+    let (lanes, receivers) = outbound_lanes(wire_cfg.allow_binary_streams);
     let (writer_closed_tx, mut writer_closed_rx) = watch::channel(false);
     let writer_task = tokio::spawn(run_client_writer(
         writer,
-        allow_48k,
+        wire_cfg,
         receivers,
         replay_pending,
         Arc::clone(&event_queue),
@@ -173,7 +196,7 @@ async fn serve_client<S>(
 
     loop {
         let frame = tokio::select! {
-            res = reader.read_frame(&mut assembler) => match res {
+            res = reader.read_frame(&mut assembler, wire_cfg) => match res {
                 Ok(Some(frame)) => frame,
                 _ => break,
             },
@@ -182,9 +205,9 @@ async fn serve_client<S>(
         };
         match frame {
             WireFrame::Ping { nonce } => {
-                if let Some(json) = encode_outbound_frame(WireFrame::Pong { nonce }) {
-                    let len = json.len();
-                    let _ = lanes.control.try_send(json, len);
+                if let Some(outbound) = encode_outbound_frame(WireFrame::Pong { nonce }) {
+                    let len = outbound.byte_len();
+                    let _ = lanes.control.try_send(outbound, len);
                 }
             }
             WireFrame::TerminalCredit { handle, add_bytes } => {
@@ -234,7 +257,7 @@ async fn serve_client<S>(
 
 fn hello_ack(
     state: &DaemonState,
-    tailscale_serve: bool,
+    capabilities: HostCapabilities,
     resume_event_seq: u64,
     replay_available: bool,
 ) -> WireFrame {
@@ -250,7 +273,7 @@ fn hello_ack(
         host_version: env!("CARGO_PKG_VERSION").to_owned(),
         daemon_pid: std::process::id(),
         remote_server_kind: state.engine.server_kind(),
-        capabilities: state.engine.capabilities(tailscale_serve),
+        capabilities,
         resume_event_seq,
         replay_available,
     }

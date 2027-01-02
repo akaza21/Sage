@@ -9,6 +9,7 @@ mod header_menu;
 mod input;
 mod keys_input;
 pub mod links;
+pub mod local_echo;
 mod menu;
 mod output;
 pub mod problems;

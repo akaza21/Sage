@@ -25,6 +25,13 @@ wire_str_enum! {
     }
 }
 wire_str_enum! {
+    pub enum TerminalLocalEchoMode default Auto {
+        #[serde(rename = "off")] Off => "off",
+        #[serde(rename = "auto")] Auto => "auto",
+        #[serde(rename = "always")] Always => "always",
+    }
+}
+wire_str_enum! {
     pub enum RemoteHostOsKind {
         #[serde(rename = "linux")] Linux => "linux",
         #[serde(rename = "macOs")] MacOs => "macOs",
@@ -108,6 +115,7 @@ pub struct RemoteHostsPreferences {
     pub auto_import_ssh_config: bool,
     pub default_idle_policy: IdleShutdownPolicy,
     pub default_connect_timeout_secs: u16,
+    pub terminal_local_echo: TerminalLocalEchoMode,
 }
 
 /// Whether other computers may use this one, and the port of its tailnet address if it has one.
@@ -124,6 +132,7 @@ impl Default for RemoteHostsPreferences {
             auto_import_ssh_config: true,
             default_idle_policy: IdleShutdownPolicy::Exit30m,
             default_connect_timeout_secs: DEFAULT_CONNECT_TIMEOUT_SECS as u16,
+            terminal_local_echo: TerminalLocalEchoMode::Auto,
         }
     }
 }

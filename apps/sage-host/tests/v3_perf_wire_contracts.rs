@@ -90,6 +90,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> WirePeer<S> {
                 browser_mcp: false,
                 action_trace: true,
                 compact_editor_save: true,
+                ..ClientCapabilities::default()
             },
             last_event_log_id,
             last_event_seq,

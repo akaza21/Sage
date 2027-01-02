@@ -74,6 +74,7 @@ fn quiet_preferences() -> RemoteHostsPreferences {
         auto_import_ssh_config: false,
         default_idle_policy: IdleShutdownPolicy::KeepAlive,
         default_connect_timeout_secs: 60,
+        ..RemoteHostsPreferences::default()
     }
 }
 

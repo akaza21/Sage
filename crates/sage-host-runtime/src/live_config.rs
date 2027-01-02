@@ -16,10 +16,7 @@ use crate::local_engine::{EngineInner, LocalHostEngine};
 
 impl LocalHostEngine {
     pub(crate) fn chat_changed(&self, project_id: &str, chat_id: &str) {
-        self.emit(sage_host_protocol::event::HostEvent::ProjectionChanged {
-            project_id: project_id.to_owned(),
-            chat_id: chat_id.to_owned(),
-        });
+        self.emit(HostEvent::projection_changed(project_id, chat_id));
     }
 
     pub(crate) fn subthreads_changed(&self, project_id: String, parent_chat_id: String) {

@@ -86,10 +86,7 @@ fn queue_sheds_coalescable_events_to_resync_and_ring_replays_within_512() {
         let ev = SequencedHostEvent {
             event_log_id: log_id,
             seq,
-            event: HostEvent::ProjectionChanged {
-                project_id: "p1".into(),
-                chat_id: format!("chat-{seq}"),
-            },
+            event: HostEvent::projection_changed("p1", format!("chat-{seq}")),
         };
         ring.push(ev.clone());
         q.push(ev);

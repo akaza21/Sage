@@ -41,6 +41,9 @@ pub fn advertised_host_capabilities(tailscale_serve: bool) -> HostCapabilities {
         prompt_attachment_batch: true,
         terminal_write_batch: true,
         pull_request_body_preview: true,
+        frame_compression: true,
+        binary_stream_frames: true,
+        chat_stream_delta: true,
     }
 }
 

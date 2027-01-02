@@ -4,7 +4,7 @@
 //! coalescable invalidations superseded by a same-host `Resync`, and preserves every
 //! non-coalescable user/approval/mutation/terminal event in exact arrival order.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use sage_acp_service::ArtifactChange;
 use sage_host_protocol::event::{HostEvent, WireArtifactChange};
@@ -49,6 +49,7 @@ fn host_event_key(host: HostId, ev: &HostEvent) -> Option<CoalesceKey> {
         HostEvent::ProjectionChanged {
             project_id,
             chat_id,
+            ..
         } => Some(CoalesceKey::HostProjection(
             host,
             project_id.clone(),
@@ -156,6 +157,7 @@ fn superseded_by_host_resync(ev: &HostEvent) -> bool {
     matches!(
         ev,
         HostEvent::ProjectionChanged { .. }
+            | HostEvent::ChatStreamDelta(_)
             | HostEvent::ArtifactsChanged { .. }
             | HostEvent::SubthreadsChanged { .. }
             | HostEvent::RepoStateChanged { .. }
@@ -184,6 +186,8 @@ fn superseded_by_local_resync(ev: &BackendEvent) -> bool {
     )
 }
 
+type StreamDeltaKey = (HostId, String, String, String);
+
 /// Coalesces bursty refresh/invalidation events in a batch while preserving ordering and
 /// retaining every non-coalescable user/approval/mutation/terminal event (`#1414`).
 pub fn coalesce_runtime_events(events: Vec<RuntimeEvent>) -> Vec<RuntimeEvent> {
@@ -209,8 +213,10 @@ pub fn coalesce_runtime_events(events: Vec<RuntimeEvent>) -> Vec<RuntimeEvent> {
         }
     }
 
-    let mut out = Vec::with_capacity(events.len());
-    for (idx, ev) in events.into_iter().enumerate() {
+    let mut proj_needs_full: HashSet<(HostId, String, String)> = HashSet::new();
+    let mut last_delta_idx: HashMap<StreamDeltaKey, usize> = HashMap::new();
+    let mut out: Vec<RuntimeEvent> = Vec::with_capacity(events.len());
+    for (idx, mut ev) in events.into_iter().enumerate() {
         let superseded = match &ev {
             RuntimeEvent::Host(env) => last_host_resync
                 .get(&env.host_id)
@@ -222,10 +228,63 @@ pub fn coalesce_runtime_events(events: Vec<RuntimeEvent>) -> Vec<RuntimeEvent> {
         if superseded {
             continue;
         }
+        if let RuntimeEvent::Host(ref env) = ev
+            && let HostEvent::ProjectionChanged {
+                ref project_id,
+                ref chat_id,
+                text_delta_only: false,
+                ..
+            } = env.event
+        {
+            proj_needs_full.insert((env.host_id, project_id.clone(), chat_id.clone()));
+        }
         if let Some(key) = event_key(&ev)
             && last_idx.get(&key).copied() != Some(idx)
         {
             continue;
+        }
+        if let RuntimeEvent::Host(env) = &mut ev {
+            match &mut env.event {
+                HostEvent::ChatStreamDelta(delta) => {
+                    let key = (
+                        env.host_id,
+                        delta.chat_id.clone(),
+                        delta.turn_id.clone(),
+                        delta.item_id.clone(),
+                    );
+                    if let Some(&prev_idx) = last_delta_idx.get(&key)
+                        && let Some(RuntimeEvent::Host(prev_env)) = out.get_mut(prev_idx)
+                        && let HostEvent::ChatStreamDelta(ref mut prev_delta) = prev_env.event
+                        && prev_delta.try_merge(delta)
+                    {
+                        continue;
+                    }
+                    last_delta_idx.insert(key, out.len());
+                }
+                HostEvent::ProjectionChanged {
+                    project_id,
+                    chat_id,
+                    text_delta_only,
+                    ..
+                } => {
+                    if *text_delta_only
+                        && proj_needs_full.contains(&(
+                            env.host_id,
+                            project_id.clone(),
+                            chat_id.clone(),
+                        ))
+                    {
+                        *text_delta_only = false;
+                    }
+                    last_delta_idx.retain(|(h, c, _, _), _| {
+                        *h != env.host_id || c.as_str() != chat_id.as_str()
+                    });
+                }
+                HostEvent::Resync => {
+                    last_delta_idx.retain(|(h, _, _, _), _| *h != env.host_id);
+                }
+                _ => {}
+            }
         }
         out.push(ev);
     }

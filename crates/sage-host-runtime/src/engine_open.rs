@@ -70,9 +70,13 @@ impl LocalHostEngine {
             let tx = events_tx.clone();
             let seq_counter = Arc::clone(&event_seq);
             Arc::new(move |event| {
-                // Client-private unicast commands must not advance the shared sequence stream,
-                // otherwise other connected clients observe a sequence gap and trigger Resync.
-                let seq = if matches!(event, HostEvent::BrowserMcpCommand { .. }) {
+                // Client-private unicast commands and scoped streaming text deltas must not
+                // advance the shared sequence stream, otherwise other connected clients
+                // observe a sequence gap and trigger Resync.
+                let seq = if matches!(
+                    event,
+                    HostEvent::BrowserMcpCommand { .. } | HostEvent::ChatStreamDelta(_)
+                ) {
                     0
                 } else {
                     seq_counter.fetch_add(1, Ordering::AcqRel) + 1
@@ -233,10 +237,10 @@ impl LocalHostEngine {
         }));
         let goal_emit = Arc::clone(&inner.emit);
         inner.acp.set_goal_notice_sink(Arc::new(move |owner| {
-            goal_emit(HostEvent::ProjectionChanged {
-                project_id: owner.project_id.as_str().to_owned(),
-                chat_id: owner.chat_id.as_str().to_owned(),
-            });
+            goal_emit(HostEvent::projection_changed(
+                owner.project_id.as_str(),
+                owner.chat_id.as_str(),
+            ));
         }));
         let cmd_emit = Arc::clone(&inner.emit);
         inner.acp.set_commands_notice_sink(Arc::new(move |_| {

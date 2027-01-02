@@ -38,6 +38,7 @@ pub(super) fn apply_events(
     transaction: &Transaction<'_>,
     owner: &AdapterStoreOwner,
     events: &[AdapterInboundEvent],
+    capture: &mut super::stream_delta::StreamDeltaCapture,
 ) -> Result<bool, StoreError> {
     let coalesced = super::child_coalesce::coalesce_child_live_events(events);
     let mut events = coalesced.iter();
@@ -62,6 +63,7 @@ pub(super) fn apply_events(
                 item.external_item_id == pair.external_item_id,
                 "filePairItem",
             )?;
+            capture.mark_non_delta();
             let approx_bytes = item_encoded_bytes(item)
                 .saturating_add(pair.old_text.len() as u64)
                 .saturating_add(pair.new_text.len() as u64);
@@ -79,13 +81,14 @@ pub(super) fn apply_events(
                 &mut retention,
                 approx_bytes,
                 now_millis,
-                || super::apply_event(transaction, owner, event),
+                || super::apply_event(transaction, owner, event, capture),
             )?;
         } else {
-            applied |= super::apply_event(transaction, owner, event)?;
+            applied |= super::apply_event(transaction, owner, event, capture)?;
         }
     }
     if retention.dropped_items > 0 {
+        capture.mark_non_delta();
         applied |= record_retention_limited(transaction, owner, &retention)?;
     }
     Ok(applied)

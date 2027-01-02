@@ -130,11 +130,11 @@ pub(crate) async fn dispatch_rpc_request(
                     result,
                     trace_spans,
                 });
-                if let Some(json) = encoded {
-                    let len = json.len();
+                if let Some(outbound) = encoded {
+                    let len = outbound.byte_len();
                     if let Ok(permit) = target_tx.reserve(len).await {
                         slot_guard.release();
-                        permit.send(json);
+                        permit.send(outbound);
                     } else {
                         slot_guard.release();
                         return;
@@ -144,7 +144,12 @@ pub(crate) async fn dispatch_rpc_request(
                 }
                 match post_stream {
                     Some(PostResponseStream::Terminal(pending)) => {
-                        tokio::spawn(forward_terminal_stream(state_c, pending, lanes_c.term_data));
+                        tokio::spawn(forward_terminal_stream(
+                            state_c,
+                            pending,
+                            lanes_c.term_data,
+                            lanes_c.allow_binary_streams,
+                        ));
                     }
                     Some(PostResponseStream::Tunnel(pending)) => pending.start(),
                     None => {}
@@ -159,11 +164,11 @@ pub(crate) async fn dispatch_rpc_request(
     };
     if let Some(err) = reject_err {
         let resp = WireFrame::rpc_response(req_id, Err(err));
-        if let Some(json) = encode_outbound_frame(resp) {
-            let len = json.len();
+        if let Some(outbound) = encode_outbound_frame(resp) {
+            let len = outbound.byte_len();
             let reject_tx = lanes.for_reject_lane(lane);
-            if let Err(TrySendError::Full(json)) = reject_tx.try_send(json, len) {
-                let _ = reject_tx.send(json, len).await;
+            if let Err(TrySendError::Full(outbound)) = reject_tx.try_send(outbound, len) {
+                let _ = reject_tx.send(outbound, len).await;
             }
         }
     }
@@ -308,6 +313,7 @@ async fn execute_daemon_rpc(
                     target_port,
                     lanes.control.clone(),
                     lanes.tunnel_data.clone(),
+                    lanes.allow_binary_streams,
                 )
                 .await
             {
@@ -364,6 +370,9 @@ async fn execute_daemon_rpc(
             (result, spans, None)
         }
         other => {
+            if let HostRequest::SetShownChats { ref chat_ids } = other {
+                state.set_client_shown_chats(client_id, chat_ids);
+            }
             let (result, mut spans) = state
                 .engine
                 .dispatch_traced(client_id, other, action_id)

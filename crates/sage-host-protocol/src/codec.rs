@@ -58,6 +58,8 @@ pub enum CodecError {
     InvalidJson,
     #[error("invalid multipart frame part")]
     InvalidFramePart,
+    #[error("invalid compressed frame payload")]
+    InvalidCompressedFrame,
     #[error("frame deserialization error: {message}")]
     Deserialization { message: String },
     #[error("frame serialization error: {message}")]
@@ -287,14 +289,21 @@ pub fn split_frame_parts_with_limit(
     Ok(parts)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AssemblerMode {
+    Idle,
+    Json,
+    Deflate,
+}
+
 pub struct FramePartAssembler {
-    max_bytes: usize,
-    in_progress: bool,
-    buffer: Vec<u8>,
-    received_bytes: u64,
-    current_framed: u64,
-    current_parts: u32,
-    received_stats: WireFrameBytes,
+    pub(crate) max_bytes: usize,
+    pub(crate) mode: AssemblerMode,
+    pub(crate) buffer: Vec<u8>,
+    pub(crate) received_bytes: u64,
+    pub(crate) current_framed: u64,
+    pub(crate) current_parts: u32,
+    pub(crate) received_stats: WireFrameBytes,
 }
 
 impl Default for FramePartAssembler {
@@ -307,7 +316,7 @@ impl FramePartAssembler {
     pub const fn new(max_bytes: usize) -> Self {
         Self {
             max_bytes,
-            in_progress: false,
+            mode: AssemblerMode::Idle,
             buffer: Vec::new(),
             received_bytes: 0,
             current_framed: 0,
@@ -333,11 +342,11 @@ impl FramePartAssembler {
     }
 
     pub fn is_in_progress(&self) -> bool {
-        self.in_progress
+        self.mode != AssemblerMode::Idle
     }
 
     pub fn reset(&mut self) {
-        self.in_progress = false;
+        self.mode = AssemblerMode::Idle;
         self.current_framed = 0;
         self.current_parts = 0;
         if self.buffer.capacity() > ASSEMBLER_RETAIN_CAPACITY_BYTES {
@@ -364,7 +373,7 @@ impl FramePartAssembler {
             return Err(CodecError::EmptyFrame);
         }
         if part[0] == FRAME_PART_PREFIX {
-            if part.len() < 3 {
+            if self.mode == AssemblerMode::Deflate || part.len() < 3 {
                 self.reset();
                 return Err(CodecError::InvalidFramePart);
             }
@@ -388,7 +397,7 @@ impl FramePartAssembler {
             self.current_parts = self.current_parts.saturating_add(1);
             match tag {
                 b'M' => {
-                    self.in_progress = true;
+                    self.mode = AssemblerMode::Json;
                     self.buffer.extend_from_slice(payload);
                     Ok(None)
                 }
@@ -400,7 +409,7 @@ impl FramePartAssembler {
                         framed: self.current_framed,
                         parts: self.current_parts,
                     };
-                    self.in_progress = false;
+                    self.mode = AssemblerMode::Idle;
                     self.current_framed = 0;
                     self.current_parts = 0;
                     self.received_stats += stats;
@@ -412,7 +421,7 @@ impl FramePartAssembler {
                 }
             }
         } else {
-            if self.in_progress {
+            if self.mode != AssemblerMode::Idle {
                 self.reset();
                 return Err(CodecError::InvalidFramePart);
             }
