@@ -411,7 +411,12 @@ fn acquire_or_activate_windows(
         std::thread::sleep(Duration::from_millis(50));
     }
     if replace_sent {
-        return SingleInstanceStatus::ActivatedExisting;
+        // SAFETY: both buffers are NUL-terminated UTF-16.
+        let found =
+            unsafe { FindWindowW(PCWSTR(class_wide.as_ptr()), PCWSTR(title_wide.as_ptr())) };
+        if found.is_ok_and(|hwnd| !hwnd.is_invalid()) {
+            return SingleInstanceStatus::ActivatedExisting;
+        }
     }
     SingleInstanceStatus::StillClosing
 }
