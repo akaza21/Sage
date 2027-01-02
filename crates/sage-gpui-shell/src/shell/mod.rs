@@ -20,6 +20,7 @@ mod remote_folder_picker;
 mod shell_sig;
 mod sign_in_dialog;
 mod undo_notice;
+mod walkthrough;
 mod workbench_actions;
 mod workbench_slots;
 
@@ -73,6 +74,7 @@ pub use sage_domain::chat::display_chat_title;
 pub use sage_gpui_core::browser::keys::{
     BrowserCloseTab, BrowserFindInPage, BrowserFocusAddressBar, BrowserNewTab,
 };
+pub use sage_gpui_core::walkthrough::StartQuickTour;
 
 use self::workbench_actions::{FocusTransition, note_typed_keys};
 pub use self::workbench_actions::{handle_window_blur, handle_window_focus};
@@ -175,6 +177,7 @@ impl WorkbenchView {
         });
         let surface_view = cx.new(|cx| SurfaceView::new(state.clone(), window, cx));
         let overlay_host = cx.new(|cx| OverlayHost::new(state.clone(), window, cx));
+        let overlay_sub = cx.observe(&overlay_host, |_, _, cx| cx.notify());
         let editor_menus =
             cx.new(|_| EditorMenus::new(state.clone(), editor_view.clone(), terminal_dock.clone()));
         let titlebar_buttons = (BoundsCell::default(), BoundsCell::default());
@@ -243,6 +246,7 @@ impl WorkbenchView {
                 appearance_sub,
                 focus_sub,
                 keys_sub,
+                overlay_sub,
                 root_focus_sub,
                 state_sub,
                 quit_persist_sub,
@@ -252,6 +256,13 @@ impl WorkbenchView {
 
     pub fn editor_view(&self) -> &Entity<EditorView> {
         &self.editor_view
+    }
+
+    pub fn active_walkthrough(
+        &self,
+        cx: &gpui::App,
+    ) -> Option<sage_gpui_core::walkthrough::ActiveWalkthrough> {
+        self.overlay_host.read(cx).active_walkthrough()
     }
 }
 
@@ -266,7 +277,8 @@ impl Render for WorkbenchView {
             || !snap.toasts.is_empty()
             || snap.message_list.is_open
             || snap.undo_archive.is_some()
-            || !snap.marked_done().is_empty();
+            || !snap.marked_done().is_empty()
+            || self.overlay_host.read(cx).has_active_walkthrough();
 
         v_flex()
             .size_full()
@@ -292,7 +304,15 @@ impl Render for WorkbenchView {
                 cx.defer(sage_gpui_core::popover::PopoverDismissRegistry::clear_outside_dismiss);
             })
             .on_key_down(cx.listener(Self::on_workbench_key_down))
-            .on_action(cx.listener(Self::on_dismiss))
+            .on_action(cx.listener(|this, action: &DismissOverlay, window, cx| {
+                if !this
+                    .overlay_host
+                    .update(cx, |host, cx| host.dismiss_walkthrough(window, cx))
+                {
+                    this.on_dismiss(action, window, cx);
+                }
+            }))
+            .on_action(cx.listener(Self::on_start_quick_tour))
             .capture_key_up(cx.listener(Self::on_key_up))
             .on_action(cx.listener(Self::on_go_to_message))
             .on_action(cx.listener(Self::on_toggle_dictation))

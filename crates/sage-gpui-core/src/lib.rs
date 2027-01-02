@@ -35,4 +35,5 @@ pub mod theme_icons;
 pub mod titlebar_slot;
 pub mod ui;
 pub mod updater;
+pub mod walkthrough;
 pub mod workbench_shared;

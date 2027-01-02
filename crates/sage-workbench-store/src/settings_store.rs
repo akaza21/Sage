@@ -61,6 +61,7 @@ mod turn_access;
 pub(crate) mod ui_appearance;
 pub(crate) mod unsent_work;
 pub(crate) mod voice_preferences;
+pub(crate) mod walkthrough;
 pub(crate) mod window_placement;
 pub(crate) mod workbench_layout;
 
@@ -149,6 +150,7 @@ impl SettingsStore {
             deleted_worktrees::migrate(&migration)?;
             skipped_questions::migrate(&migration)?;
             onboarding::migrate(&migration)?;
+            walkthrough::migrate(&migration)?;
             if user_version < SETTINGS_SCHEMA_VERSION {
                 // P3-6 / PR-04b: drop retired tables and dead editor.multiCursorModifier key once.
                 migration.script(

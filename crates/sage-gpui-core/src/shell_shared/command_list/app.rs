@@ -11,6 +11,7 @@ use crate::browser::keys::{
     BrowserToggleCommentMode, BrowserToggleConsole, BrowserZoomIn, BrowserZoomOut,
 };
 use crate::shell_shared::keybindings::*;
+use crate::walkthrough::StartQuickTour;
 
 commands! {
     "browser-close-tab", "Browser: Close Tab", BrowserCloseTab, EVERYWHERE,
@@ -59,6 +60,7 @@ commands! {
     "git-clone", "Git: Clone…", CloneRepository, EVERYWHERE;
     "help-show-quick-access-options", "Help: Show Quick Access Options",
         ShowQuickAccess, EVERYWHERE;
+    "help-start-quick-tour", "Start Quick Tour", StartQuickTour, EVERYWHERE;
     "help-welcome", "Help: Welcome", ShowWelcome, &[Editor];
     "paste", "Paste", Paste, EVERYWHERE;
     "preferences-open-settings", "Preferences: Open Settings", OpenSettings, EVERYWHERE,
