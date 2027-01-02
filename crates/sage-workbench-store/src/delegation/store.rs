@@ -99,10 +99,26 @@ pub fn create_delegated_subthread(
             ],
         )?;
         count_new_chat(tx, input.project_id).map_err(|error| match error {
-            AppError::ResourceLimit(_) => DelegationStoreError::CapLifetime {
-                limit: LIMITS.durable.chats_per_project as i64,
-                total: LIMITS.durable.chats_per_project as i64,
-            },
+            AppError::ResourceLimit(message) => {
+                let project_count: i64 = tx
+                    .query_row(
+                        "SELECT chat_count FROM acp_project_usage WHERE project_id=?1",
+                        [input.project_id],
+                        |row| row.get(0),
+                    )
+                    .unwrap_or(0);
+                let (resource, limit) = if project_count >= LIMITS.durable.chats_per_project as i64
+                {
+                    ("projectChats", LIMITS.durable.chats_per_project as i64)
+                } else {
+                    ("globalChats", LIMITS.durable.chats_global as i64)
+                };
+                DelegationStoreError::StorageCapacity {
+                    resource,
+                    limit,
+                    message,
+                }
+            }
             error => error.into(),
         })?;
         tx.run(

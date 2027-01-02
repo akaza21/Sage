@@ -23,6 +23,7 @@ use crate::tailscale_listener::TailscaleLoopbackListener;
 pub(crate) const REAP_EVERY: Duration = Duration::from_secs(5);
 pub(crate) const ORPHAN_PTY_GRACE: Duration = Duration::from_secs(300);
 const CLIENTS_END_LIMIT: Duration = Duration::from_secs(2);
+const DAEMON_DB_SHUTDOWN_BUDGET: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone)]
 pub struct DaemonConfig {
@@ -64,6 +65,7 @@ pub async fn run_daemon(config: DaemonConfig) -> Result<(), DaemonError> {
             server_kind: config.server_kind,
         },
     )?);
+    engine.spawn_deferred_startup_maintenance();
 
     let state = DaemonState::new(Arc::clone(&engine), false);
     let event_pump = spawn_event_pump(&state);
@@ -122,8 +124,17 @@ pub async fn run_daemon(config: DaemonConfig) -> Result<(), DaemonError> {
     drop(ts_listener);
     cleanup_tailscale_addr_file(&config.profile_dir);
     cleanup_listener_endpoint(&config.profile_dir);
+    let shutdown_budget = sage_acp_core::close_budget().saturating_add(DAEMON_DB_SHUTDOWN_BUDGET);
     let eng = Arc::clone(&engine);
-    let _ = tokio::task::spawn_blocking(move || eng.shutdown_blocking()).await;
+    if let Ok(report) =
+        tokio::task::spawn_blocking(move || eng.shutdown_blocking_within(shutdown_budget)).await
+        && report.timed_out
+    {
+        tracing::warn!(
+            budget_ms = shutdown_budget.as_millis(),
+            "daemon bounded shutdown exceeded budget"
+        );
+    }
     Ok(())
 }
 

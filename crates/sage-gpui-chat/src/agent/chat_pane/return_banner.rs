@@ -174,12 +174,43 @@ pub(super) fn render_transcript(
             window,
             cx,
         );
+        let chrono_turns = pane_ref.earlier_turns.chronological_turns(chat);
+        let prepared = pane_ref.prep_cache.get_or_prepare(
+            chat_id.unwrap_or(DRAFT_CHAT_KEY),
+            chat,
+            &pane_ref.earlier_turns,
+            state_snap,
+            &chrono_turns,
+        );
+        if let Some((host, parent_id)) = pane_ref
+            .prep_cache
+            .take_pending_parent_lookup(chat, state_snap)
+        {
+            let db = state_snap.runtime.engine().database().clone();
+            let lookup_parent = parent_id.clone();
+            let check = cx.background_executor().spawn(async move {
+                sage_acp_store::chat_exists(&db, lookup_parent.as_str()).unwrap_or(false)
+            });
+            pane_ref.prep_cache.parent_check_task = Some(cx.spawn(async move |pane, cx| {
+                let exists = check.await;
+                let _ = pane.update(cx, |pane, cx| {
+                    if pane
+                        .prep_cache
+                        .record_parent_exists(host, parent_id, exists)
+                    {
+                        cx.notify();
+                    }
+                });
+            }));
+        }
         let turn_rows = render_chronological_turn_rows(
             pane_ref,
             &ChronologicalTurnsRenderArgs {
                 chat,
                 chat_key,
                 state_snap,
+                chrono_turns: &chrono_turns,
+                prepared: &prepared,
                 images: &images,
                 props,
                 chat_running,
@@ -190,6 +221,7 @@ pub(super) fn render_transcript(
             palette,
             pane,
         );
+        pane_ref.prep_cache.note_turns_drawn(turn_rows.len());
         drawn_frame = Some(turn_frame);
         for (turn_id, turn_el) in turn_rows {
             scroll_child_count += 1;
@@ -219,7 +251,7 @@ pub(super) fn render_transcript(
             pane_ref,
             pending,
             state_snap.harness_for_chat(chat_key),
-            props.shimmer_phase,
+            props.shimmer_clock.as_ref(),
             palette,
             pane,
         )));
@@ -261,9 +293,12 @@ pub(super) fn render_loaded_chat_body(
         .as_deref()
         .unwrap_or(DRAFT_CHAT_KEY)
         .to_owned();
-    let has_new_props = pane_ref.transcript.update(cx, |transcript, _| {
+    let has_new_props = pane_ref.transcript.update(cx, |transcript, cx| {
         let is_new = transcript.props != props;
         transcript.props = props;
+        if is_new {
+            cx.notify();
+        }
         is_new
     });
     let state_snap = pane_ref.state.read(cx);
@@ -276,7 +311,7 @@ pub(super) fn render_loaded_chat_body(
         .filter(|_| pending_approval.is_some())
         .map_or(0, pending_permission_count);
     let transcript = pane_ref.transcript.clone();
-    let transcript = if pending_approval.is_some() || has_new_props {
+    let transcript = if has_new_props {
         transcript.into_any_element()
     } else {
         cached_unless_screen_reader(transcript, StyleRefinement::default().size_full(), window)

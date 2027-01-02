@@ -6,45 +6,16 @@ use sage_acp_protocol::{
     },
     intent::PageCursor,
 };
-use sage_domain::{
-    harness::{HarnessDefinition, ModelOption},
-    project::{BootstrapSnapshot, ProjectSummary},
-};
 use serde::{Deserialize, Serialize};
 
+use crate::id::RemotePath;
 pub use crate::rpc_ops::*;
 pub use crate::rpc_project::*;
 pub use crate::rpc_repository::*;
+pub use crate::rpc_response::*;
 pub use crate::rpc_session::*;
-use crate::{event::ListeningPort, id::RemotePath, json_patch::JsonPatch};
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
-#[serde(tag = "code", rename_all = "camelCase")]
-pub enum HostRpcError {
-    #[error("{message}")]
-    InvalidRequest { message: String },
-    #[error("not found: {message}")]
-    NotFound { message: String },
-    #[error("permission denied: {message}")]
-    PermissionDenied { message: String },
-    #[error("conflict: {message}")]
-    Conflict { message: String },
-    #[error("capacity exceeded: {message}")]
-    CapacityExceeded { message: String },
-    #[error("unsupported operation: {message}")]
-    Unsupported { message: String },
-    #[error("operation timed out: {message}")]
-    Timeout { message: String },
-    #[error("host is busy: {message}")]
-    HostBusy { message: String },
-    #[error("protocol version mismatch: client={client_version}, host={host_version}")]
-    VersionMismatch {
-        client_version: u32,
-        host_version: u32,
-    },
-    #[error("host disconnected: {message}")]
-    Disconnected { message: String },
-}
+pub use crate::rpc_threads::*;
+pub use crate::rpc_types::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "method", content = "params", rename_all = "camelCase")]
@@ -66,6 +37,21 @@ pub enum HostRequest {
     LoadThreadMembers {
         project_id: String,
         thread_ids: Vec<String>,
+    },
+    /// Targeted or keyset-paged remote thread summary read (`#1396`, `#1426`).
+    ListThreads {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        only: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cursor: Option<WireThreadListCursor>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        archived: Option<bool>,
+    },
+    /// Cross-project batched thread member load enforcing total 128-root ceiling (`#1396`).
+    LoadThreadMembersBatch {
+        projects: Vec<ProjectThreadBatch>,
     },
     SetMaxAccessMode {
         max_access_mode: Option<SessionAccessMode>,
@@ -247,13 +233,15 @@ pub enum HostRequest {
 
 impl PartialEq for HostRequest {
     fn eq(&self, other: &Self) -> bool {
-        serde_json::to_value(self).ok() == serde_json::to_value(other).ok()
+        match (self.repeated_read_key(), other.repeated_read_key()) {
+            (Some(a), Some(b)) => a == b,
+            (Some(_), None) | (None, Some(_)) => false,
+            (None, None) => serde_json::to_value(self).ok() == serde_json::to_value(other).ok(),
+        }
     }
 }
 
 impl Eq for HostRequest {}
-
-pub const MAX_KEPT_READS: usize = 8;
 
 impl HostRequest {
     pub fn is_repeated_read(&self) -> bool {
@@ -262,75 +250,80 @@ impl HostRequest {
             Self::Bootstrap | Self::ResyncSnapshot { .. } | Self::LoadChatPage { cursor: None, .. }
         )
     }
-}
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChangedRead {
-    pub version: u64,
-    pub changes: JsonPatch,
-}
+    /// Returns a typed hashable cache key for repeatable reads without JSON serialization (`#1409`).
+    pub fn repeated_read_key(&self) -> Option<RepeatedReadKey> {
+        match self {
+            Self::Bootstrap => Some(RepeatedReadKey::Bootstrap),
+            Self::ResyncSnapshot {
+                active_project_id,
+                visible_chat_ids,
+            } => Some(RepeatedReadKey::ResyncSnapshot {
+                active_project_id: active_project_id.clone(),
+                visible_chat_ids: visible_chat_ids.clone(),
+            }),
+            Self::LoadChatPage {
+                project_id,
+                chat_id,
+                cursor: None,
+            } => Some(RepeatedReadKey::LoadChatPageNewest {
+                project_id: project_id.clone(),
+                chat_id: chat_id.clone(),
+            }),
+            _ => None,
+        }
+    }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "data", rename_all = "camelCase")]
-pub enum HostResponse {
-    Ack,
-    ChangedSince(ChangedRead),
-    Bootstrap(Box<BootstrapSnapshot>),
-    ResyncSnapshot(Box<ResyncSnapshot>),
-    ChatPage(RemoteChatPage),
-    ThreadMembers(Vec<WireThreadMember>),
-    ProjectSummary(ProjectSummary),
-    ChatId {
-        chat_id: String,
-    },
-    ChatIds {
-        chat_ids: Vec<String>,
-    },
-    ProjectRemoved {
-        deleted_chat_ids: Vec<String>,
-        refusal: Option<String>,
-    },
-    TurnDispatched {
-        client_intent_id: ClientIntentId,
-        already_recorded: bool,
-    },
-    OpenRequests(Vec<RemoteOpenRequest>),
-    PermissionResolved {
-        request_id: SageServerRequestId,
-        already_resolved: bool,
-    },
-    Subthreads {
-        items_json: Vec<serde_json::Value>,
-    },
-    ArtifactOp(ArtifactOpResponse),
-    Harnesses(Vec<HarnessDefinition>),
-    Models(Vec<ModelOption>),
-    SlashCatalog(Vec<WireSlashCommandEntry>),
-    WorkspaceOp(WorkspaceOpResponse),
-    GitOp(GitOpResponse),
-    TerminalOp(TerminalOpResponse),
-    SessionOp(SessionOpResponse),
-    DevPorts(Vec<ListeningPort>),
-    TunnelOpened {
-        tunnel_id: u64,
-    },
-    AttachmentStaged {
-        upload_id: String,
-        complete: bool,
-    },
-    ChatRewound {
-        summary: Option<String>,
-        access_mode: Option<SessionAccessMode>,
-        pictures: Vec<WireRewoundPicture>,
-    },
-    HostStatus(HostStatusResponse),
-}
-
-impl PartialEq for HostResponse {
-    fn eq(&self, other: &Self) -> bool {
-        serde_json::to_value(self).ok() == serde_json::to_value(other).ok()
+    /// Stable wire method name for telemetry and `#1384` route benchmarks, unwrapping `ReadChanges`.
+    pub fn method_name(&self) -> &'static str {
+        match self {
+            Self::ReadChanges { read, .. } => read.method_name(),
+            Self::Bootstrap => "bootstrap",
+            Self::ResyncSnapshot { .. } => "resyncSnapshot",
+            Self::LoadChatPage { .. } => "loadChatPage",
+            Self::LoadThreadMembers { .. } => "loadThreadMembers",
+            Self::ListThreads { .. } => "listThreads",
+            Self::LoadThreadMembersBatch { .. } => "loadThreadMembersBatch",
+            Self::SetMaxAccessMode { .. } => "setMaxAccessMode",
+            Self::CreateProject { .. } => "createProject",
+            Self::SwitchProject { .. } => "switchProject",
+            Self::AddProjectRoot { .. } => "addProjectRoot",
+            Self::CreateChat { .. } => "createChat",
+            Self::MoveChat { .. } => "moveChat",
+            Self::ArchiveChat { .. } => "archiveChat",
+            Self::RestoreChat { .. } => "restoreChat",
+            Self::RemoveProject { .. } => "removeProject",
+            Self::DeleteChat { .. } => "deleteChat",
+            Self::SendPrompt { .. } => "sendPrompt",
+            Self::SteerTurn { .. } => "steerTurn",
+            Self::CancelTurn { .. } => "cancelTurn",
+            Self::ForkChat { .. } => "forkChat",
+            Self::RewindChat { .. } => "rewindChat",
+            Self::ListOpenRequests => "listOpenRequests",
+            Self::ResolvePermission { .. } => "resolvePermission",
+            Self::ResolveBrowserPermission { .. } => "resolveBrowserPermission",
+            Self::BrowserMcpReply { .. } => "browserMcpReply",
+            Self::BrowserTabSync { .. } => "browserTabSync",
+            Self::SetShownChats { .. } => "setShownChats",
+            Self::ListDelegatedSubthreads { .. } => "listDelegatedSubthreads",
+            Self::ApproveSubthread { .. } => "approveSubthread",
+            Self::DeclineSubthread { .. } => "declineSubthread",
+            Self::CancelSubthread { .. } => "cancelSubthread",
+            Self::ArtifactOp(op) => op.method_name(),
+            Self::DiscoverHarnesses { .. } => "discoverHarnesses",
+            Self::ListModels { .. } => "listModels",
+            Self::SlashCatalog { .. } => "slashCatalog",
+            Self::ProbeQuota { .. } => "probeQuota",
+            Self::WorkspaceOp(op) => op.method_name(),
+            Self::GitOp(op) => op.method_name(),
+            Self::TerminalOp(op) => op.method_name(),
+            Self::SessionOp(op) => op.method_name(),
+            Self::ListDevPorts => "listDevPorts",
+            Self::OpenTunnel { .. } => "openTunnel",
+            Self::CloseTunnel { .. } => "closeTunnel",
+            Self::StagePromptAttachment { .. } => "stagePromptAttachment",
+            Self::HostStatus => "hostStatus",
+            Self::GracefulStop { .. } => "gracefulStop",
+        }
     }
 }
-
-impl Eq for HostResponse {}

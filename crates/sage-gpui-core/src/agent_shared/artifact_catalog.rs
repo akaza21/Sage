@@ -1,10 +1,12 @@
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_core::normalize_artifact_title;
-use sage_core::artifacts::{ArtifactKind, ArtifactRecord};
+use sage_core::artifacts::{ArtifactKind, ArtifactRecord, ArtifactSummary};
 use sage_core::text::clip_utf8;
 use sage_domain::repository::FileChange;
+use sage_workbench_store::content_sha256_hex;
 
 use crate::state::{ChatTurnFilter, LoadedChat, chat_edited_files_for_filter};
 
@@ -15,6 +17,59 @@ use crate::artifact_types::collect_artifacts_from_turns;
 pub const ARTIFACT_PAGE_SIZE: usize = 25;
 
 const CONTENT_SEARCH_PREFIX_BYTES: usize = 2048;
+
+pub(crate) fn kind_and_lang(kind: ArtifactKind, language: Option<&str>) -> (&'static str, &str) {
+    use ArtifactKind as K;
+    let name = match kind {
+        K::Markdown => "Markdown",
+        K::Mermaid => "Mermaid",
+        K::Svg => "SVG",
+        K::Html => "HTML",
+        K::Csv => "CSV",
+        K::Code => "Code",
+        K::Image => "Image",
+        K::Audio => "Audio",
+        K::Video => "Video",
+        K::Widget => "Widget",
+    };
+    let lang = if kind == K::Code {
+        language
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("text")
+    } else {
+        kind.as_str()
+    };
+    (name, lang)
+}
+
+/// Converts a zero-body `ArtifactSummary` into a `ChatArtifact` without reading bodies (`#1386`).
+pub fn summary_to_chat_artifact(
+    summary: &ArtifactSummary,
+    content_sha256: Option<String>,
+) -> ChatArtifact {
+    let (kind, lang) = kind_and_lang(summary.kind, summary.language.as_deref());
+    let latest = u32::try_from(summary.version.max(1)).unwrap_or(1);
+    ChatArtifact {
+        id: summary.id.clone(),
+        title: summary.title.clone(),
+        kind,
+        lang: lang.to_owned(),
+        markdown: String::new(),
+        version: latest,
+        version_count: latest,
+        summary: Some(summary.summary.clone()).filter(|s| !s.trim().is_empty()),
+        from_db: true,
+        origin: ArtifactOrigin::DbSummary {
+            unresolved_annotations: summary.unresolved_annotation_count,
+            content_sha256,
+        },
+        origin_turn: summary.turn_id.as_ref().map(|turn_id| (turn_id.clone(), 0)),
+        origin_anchor: None,
+        has_explicit_title: true,
+        history: Vec::new(),
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ArtifactGroup {
@@ -48,31 +103,6 @@ impl ArtifactGroup {
     }
 }
 
-pub(crate) fn kind_and_lang(kind: ArtifactKind, language: Option<&str>) -> (&'static str, &str) {
-    use ArtifactKind as K;
-    let name = match kind {
-        K::Markdown => "Markdown",
-        K::Mermaid => "Mermaid",
-        K::Svg => "SVG",
-        K::Html => "HTML",
-        K::Csv => "CSV",
-        K::Code => "Code",
-        K::Image => "Image",
-        K::Audio => "Audio",
-        K::Video => "Video",
-        K::Widget => "Widget",
-    };
-    let lang = if kind == K::Code {
-        language
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("text")
-    } else {
-        kind.as_str()
-    };
-    (name, lang)
-}
-
 pub(crate) fn record_to_chat_artifact(record: &ArtifactRecord) -> ChatArtifact {
     let summary = &record.summary;
     let (kind, lang) = kind_and_lang(summary.kind, summary.language.as_deref());
@@ -100,7 +130,6 @@ pub(crate) fn record_to_chat_artifact(record: &ArtifactRecord) -> ChatArtifact {
         history: Vec::new(),
     }
 }
-
 pub fn artifact_group_for_path(path: &str) -> Option<ArtifactGroup> {
     kind_and_lang_of_file(path).map(|(kind, lang)| artifact_group_for_kind(kind, &lang))
 }
@@ -201,6 +230,26 @@ pub(crate) fn push_edited_file_artifacts(
     }
 }
 
+/// Checks whether a diagram in `out` matches `body`, using zero-body SHA-256 digests when the
+/// DB artifact body has not been hydrated yet (`#1386`).
+fn diagram_matches_body(
+    existing: &ChatArtifact,
+    body: &str,
+    body_sha: &mut Option<String>,
+) -> bool {
+    if group_of(existing) != ArtifactGroup::Diagrams {
+        return false;
+    }
+    if !existing.markdown.is_empty() {
+        return existing.markdown.trim() == body;
+    }
+    if let Some(sha) = existing.content_sha256() {
+        let computed = body_sha.get_or_insert_with(|| content_sha256_hex(body.as_bytes()));
+        return sha == computed.as_str();
+    }
+    false
+}
+
 pub fn merge_chat_artifacts(
     db: &[ChatArtifact],
     loaded: Option<&LoadedChat>,
@@ -233,15 +282,16 @@ pub fn merge_chat_artifacts(
             group_of(&art),
             art.origin_turn.as_ref().map(|(id, _)| id),
         );
-        if group == ArtifactGroup::Diagrams
-            && !body.is_empty()
-            && let Some(at) = out
+        if group == ArtifactGroup::Diagrams && !body.is_empty() {
+            let mut body_sha = None;
+            if let Some(at) = out
                 .iter()
-                .position(|k| group_of(k) == ArtifactGroup::Diagrams && k.markdown.trim() == body)
-        {
-            out[at].origin_turn = out[at].origin_turn.take().or(art.origin_turn);
-            out[at].origin_anchor = out[at].origin_anchor.take().or(art.origin_anchor);
-            continue;
+                .position(|k| diagram_matches_body(k, body, &mut body_sha))
+            {
+                out[at].origin_turn = out[at].origin_turn.take().or(art.origin_turn);
+                out[at].origin_anchor = out[at].origin_anchor.take().or(art.origin_anchor);
+                continue;
+            }
         }
         let key = normalize_artifact_title(&art.title);
         let hit = (art.has_explicit_title && !key.is_empty()).then(|| {
@@ -288,6 +338,19 @@ pub fn merge_chat_artifacts(
     out
 }
 
+/// Shared `Arc`-wrapped merge producing `Arc<[Arc<ChatArtifact>]>` for `SharedArtifactCatalog` (`#1388`).
+pub fn merge_chat_artifacts_shared(
+    db: &[Arc<ChatArtifact>],
+    loaded: Option<&LoadedChat>,
+    repo_changes: &[FileChange],
+    older_artifacts: &[Arc<ChatArtifact>],
+) -> Arc<[Arc<ChatArtifact>]> {
+    let db_owned: Vec<ChatArtifact> = db.iter().map(|a| (**a).clone()).collect();
+    let older_owned: Vec<ChatArtifact> = older_artifacts.iter().map(|a| (**a).clone()).collect();
+    let merged = merge_chat_artifacts(&db_owned, loaded, repo_changes, &older_owned);
+    merged.into_iter().map(Arc::new).collect()
+}
+
 pub struct CatalogSection<'a> {
     pub group: ArtifactGroup,
     pub total: usize,
@@ -300,22 +363,37 @@ pub struct ArtifactCatalogPage<'a> {
     pub remaining: usize,
 }
 
-fn matches_query(art: &ChatArtifact, query: &str) -> bool {
+fn matches_query(
+    art: &ChatArtifact,
+    query: &str,
+    db_search_hits: Option<&HashSet<String>>,
+) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    if db_search_hits.is_some_and(|hits| hits.contains(&art.id)) {
+        return true;
+    }
     let content = clip_utf8(&art.markdown, CONTENT_SEARCH_PREFIX_BYTES);
     [&art.title, art.summary.as_deref().unwrap_or(""), content]
         .iter()
         .any(|text| text.to_ascii_lowercase().contains(query))
 }
 
-pub fn build_artifact_catalog_page<'a>(
-    items: &'a [ChatArtifact],
+pub fn build_artifact_catalog_page<'a, T: std::borrow::Borrow<ChatArtifact>>(
+    items: &'a [T],
     group_filter: Option<ArtifactGroup>,
     query: &str,
     page_limit: usize,
+    db_search_hits: Option<&HashSet<String>>,
 ) -> ArtifactCatalogPage<'a> {
     let query = query.trim().to_ascii_lowercase();
     let mut groups = ArtifactGroup::ALL.map(|group| (group, Vec::new()));
-    for art in items.iter().filter(|art| matches_query(art, &query)) {
+    for art in items
+        .iter()
+        .map(std::borrow::Borrow::borrow)
+        .filter(|art| matches_query(art, &query, db_search_hits))
+    {
         groups[group_of(art) as usize].1.push(art);
     }
     let group_counts = groups

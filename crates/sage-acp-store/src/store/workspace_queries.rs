@@ -98,7 +98,7 @@ pub fn pending_workspace_captures_for_active_turn(
         session,
         ..
     } = owner.into();
-    let connection = database.connection();
+    let connection = database.read_connection();
     let active: bool = connection.one(
         "SELECT EXISTS(SELECT 1 FROM turns WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND runtime_epoch=?4 AND (?5 IS NULL OR id=?5) AND terminal_at IS NULL)",
         owner_params![owner, turn])?;

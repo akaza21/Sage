@@ -150,6 +150,7 @@ impl BackendRuntime {
         project_id: &str,
         root_id: &str,
         relative_path: &str,
+        force_refresh: bool,
     ) -> AppResult<DirectoryListing> {
         match self.remote_workspace_op(
             host_id,
@@ -157,6 +158,7 @@ impl BackendRuntime {
                 project_id: project_id.to_owned(),
                 root_id: root_id.to_owned(),
                 relative_path: relative_path.to_owned(),
+                force_refresh,
             },
         )? {
             WorkspaceOpResponse::Browse(listing) => Ok(listing),
@@ -212,16 +214,14 @@ impl BackendRuntime {
         project_id: &str,
         resource: &ResourceRef,
     ) -> AppResult<EditorDocument> {
-        match self.remote_workspace_op(
-            host_id,
-            WorkspaceOpRequest::EditorOpen {
-                project_id: project_id.to_owned(),
-                resource: resource.clone(),
-            },
-        )? {
-            WorkspaceOpResponse::EditorDocument(doc) => Ok(doc),
-            _ => Err(AppError::InvalidRequest(
-                "unexpected EditorOpen response".into(),
+        match self.remote_open_editor_if_changed(host_id, project_id, resource, None)? {
+            super::EditorConditionalOpen::Changed { document, .. } => Ok(*document),
+            super::EditorConditionalOpen::Deleted { .. } => Err(AppError::Io(std::io::Error::new(
+                ErrorKind::NotFound,
+                "file was deleted on disk",
+            ))),
+            super::EditorConditionalOpen::Unchanged { .. } => Err(AppError::InvalidRequest(
+                "unexpected unchanged response for unconditional open".into(),
             )),
         }
     }
@@ -253,22 +253,21 @@ impl BackendRuntime {
         request: BufferSnapshotRequest,
         as_typed: bool,
     ) -> AppResult<EditorSaveResult> {
-        match self.remote_workspace_op(
-            host_id,
-            WorkspaceOpRequest::EditorSave {
-                project_id: project_id.to_owned(),
-                request,
-                as_typed,
-            },
-        )? {
-            WorkspaceOpResponse::EditorSave(saved) => {
-                self.refresh_repo_state(host_id, project_id, RefreshReason::WorkspaceEdit);
-                Ok(saved)
-            }
-            _ => Err(AppError::InvalidRequest(
-                "unexpected EditorSave response".into(),
-            )),
-        }
+        let resource = request.resource.clone();
+        let content_for_receipt = request.content.clone();
+        let sub = super::EditorSaveSubmission {
+            resource: request.resource,
+            base: request.base,
+            line_ending: request.line_ending,
+            encoding: request.encoding,
+            content: std::sync::Arc::from(request.content),
+            revision: request.revision,
+            as_typed,
+            rebase_overwrite: false,
+            range_edits: None,
+        };
+        let outcome = self.remote_save_submission(host_id, project_id, sub)?;
+        self.resolve_save_outcome(host_id, project_id, &resource, outcome, content_for_receipt)
     }
 
     pub(super) fn remote_save_editor_text_as(
@@ -277,21 +276,17 @@ impl BackendRuntime {
         project_id: &str,
         request: BufferRebaseRequest,
     ) -> AppResult<EditorSaveResult> {
-        match self.remote_workspace_op(
-            host_id,
-            WorkspaceOpRequest::EditorSaveAs {
-                project_id: project_id.to_owned(),
-                request,
-            },
-        )? {
-            WorkspaceOpResponse::EditorSave(saved) => {
-                self.refresh_repo_state(host_id, project_id, RefreshReason::WorkspaceEdit);
-                Ok(saved)
-            }
-            _ => Err(AppError::InvalidRequest(
-                "unexpected EditorSaveAs response".into(),
-            )),
-        }
+        let resource = request.resource.clone();
+        let content = request.content.clone();
+        let op = WorkspaceOpRequest::EditorSaveAs {
+            project_id: project_id.to_owned(),
+            request,
+        };
+        let resp = self.remote_workspace_op(host_id, op)?;
+        let outcome = self.decode_save_wire_response(host_id, resp)?;
+        let saved = self.resolve_save_outcome(host_id, project_id, &resource, outcome, content)?;
+        self.refresh_repo_state(host_id, project_id, RefreshReason::WorkspaceEdit);
+        Ok(saved)
     }
 
     pub(super) fn remote_workspace_value<T: DeserializeOwned>(
@@ -299,12 +294,12 @@ impl BackendRuntime {
         host_id: HostId,
         op: WorkspaceOpRequest,
     ) -> AppResult<T> {
-        match self.remote_workspace_op(host_id, op)? {
-            WorkspaceOpResponse::Value { json } => serde_json::from_value(json).map_err(unreadable),
-            _ => Err(AppError::InvalidRequest(
+        let WorkspaceOpResponse::Value { json } = self.remote_workspace_op(host_id, op)? else {
+            return Err(AppError::InvalidRequest(
                 "unexpected WorkspaceOp response".into(),
-            )),
-        }
+            ));
+        };
+        serde_json::from_value(json).map_err(unreadable)
     }
 
     pub(super) fn remote_check_folder_can_be_trashed(
@@ -313,7 +308,7 @@ impl BackendRuntime {
         project_id: &str,
         resource: &ResourceRef,
     ) -> AppResult<()> {
-        let _ = self.remote_workspace_op(
+        self.remote_workspace_op(
             host_id,
             WorkspaceOpRequest::CheckFolderCanBeTrashed {
                 project_id: project_id.to_owned(),
@@ -329,21 +324,19 @@ impl BackendRuntime {
         project_id: &str,
         request: BufferRebaseRequest,
     ) -> AppResult<EditorSaveResult> {
-        match self.remote_workspace_op(
+        let resource = request.resource.clone();
+        let content = request.content.clone();
+        let resp = self.remote_workspace_op(
             host_id,
             WorkspaceOpRequest::EditorRebase {
                 project_id: project_id.to_owned(),
                 request,
             },
-        )? {
-            WorkspaceOpResponse::EditorRebase(saved) => {
-                self.refresh_repo_state(host_id, project_id, RefreshReason::WorkspaceEdit);
-                Ok(saved)
-            }
-            _ => Err(AppError::InvalidRequest(
-                "unexpected EditorRebase response".into(),
-            )),
-        }
+        )?;
+        let outcome = self.decode_save_wire_response(host_id, resp)?;
+        let saved = self.resolve_save_outcome(host_id, project_id, &resource, outcome, content)?;
+        self.refresh_repo_state(host_id, project_id, RefreshReason::WorkspaceEdit);
+        Ok(saved)
     }
 
     pub(super) fn remote_create_workspace_entry(

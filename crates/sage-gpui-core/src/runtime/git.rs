@@ -203,6 +203,27 @@ impl BackendRuntime {
         }
     }
 
+    fn invalidate_proj_if_ok<T>(&self, host: HostId, pid: &str, res: AppResult<T>) -> AppResult<T> {
+        if res.is_ok() {
+            self.shared_diff_cache().invalidate_project(host, pid);
+        }
+        res
+    }
+
+    fn invalidate_res_if_ok<T>(
+        &self,
+        host: HostId,
+        pid: &str,
+        resource: &ResourceRef,
+        res: AppResult<T>,
+    ) -> AppResult<T> {
+        if res.is_ok() {
+            self.shared_diff_cache()
+                .invalidate_resource(host, pid, resource);
+        }
+        res
+    }
+
     pub fn git_change_block(
         &self,
         project_id: &str,
@@ -211,7 +232,7 @@ impl BackendRuntime {
         action: BlockAction,
     ) -> AppResult<()> {
         let host = self.host_for_project(project_id);
-        if host.is_remote() {
+        let res = if host.is_remote() {
             let action = match action {
                 BlockAction::Stage => WireBlockAction::Stage,
                 BlockAction::Unstage => WireBlockAction::Unstage,
@@ -227,11 +248,13 @@ impl BackendRuntime {
                 },
             );
             self.refresh_repo_state(host, project_id, RefreshReason::GitMutation);
-            return changed;
-        }
-        self.inner
-            .engine
-            .git_change_block(project_id, resource, lines, action)
+            changed
+        } else {
+            self.inner
+                .engine
+                .git_change_block(project_id, resource, lines, action)
+        };
+        self.invalidate_res_if_ok(host, project_id, resource, res)
     }
 
     pub fn git_discard_shown_file(
@@ -240,13 +263,15 @@ impl BackendRuntime {
         shown: &FileDiff,
         scope: Option<GitDiffScope>,
     ) -> AppResult<()> {
-        match self.host_for_project(project_id) {
+        let host = self.host_for_project(project_id);
+        let res = match host {
             HostId::Local => self
                 .inner
                 .engine
                 .git_discard_shown_file(project_id, shown, scope),
-            host => self.remote_git_discard_shown_file(host, project_id, shown, scope),
-        }
+            remote => self.remote_git_discard_shown_file(remote, project_id, shown, scope),
+        };
+        self.invalidate_res_if_ok(host, project_id, &shown.resource, res)
     }
 
     pub fn git_change_all(
@@ -255,23 +280,27 @@ impl BackendRuntime {
         root_id: &str,
         action: GitFileMutationAction,
     ) -> AppResult<usize> {
-        match self.host_for_project(project_id) {
+        let host = self.host_for_project(project_id);
+        let res = match host {
             HostId::Local => self
                 .inner
                 .engine
                 .git_change_all(project_id, root_id, action),
-            host => self.remote_git_change_all(host, project_id, root_id, action),
-        }
+            remote => self.remote_git_change_all(remote, project_id, root_id, action),
+        };
+        self.invalidate_proj_if_ok(host, project_id, res)
     }
 
     pub fn git_stage_all_to_commit(&self, project_id: &str, root_id: &str) -> AppResult<usize> {
-        match self.host_for_project(project_id) {
+        let host = self.host_for_project(project_id);
+        let res = match host {
             HostId::Local => self
                 .inner
                 .engine
                 .git_stage_all_to_commit(project_id, root_id),
-            host => self.remote_git_stage_all_to_commit(host, project_id, root_id),
-        }
+            remote => self.remote_git_stage_all_to_commit(remote, project_id, root_id),
+        };
+        self.invalidate_proj_if_ok(host, project_id, res)
     }
 
     pub fn git_change_files(
@@ -281,13 +310,21 @@ impl BackendRuntime {
         resources: &[ResourceRef],
         action: GitFileMutationAction,
     ) -> AppResult<usize> {
-        match self.host_for_project(project_id) {
+        let host = self.host_for_project(project_id);
+        let res = match host {
             HostId::Local => self
                 .inner
                 .engine
                 .git_change_files(project_id, root_id, resources, action),
-            host => self.remote_git_mutate_resources(host, project_id, resources, action),
+            remote => self.remote_git_mutate_resources(remote, project_id, resources, action),
+        };
+        if res.is_ok() {
+            for resource in resources {
+                self.shared_diff_cache()
+                    .invalidate_resource(host, project_id, resource);
+            }
         }
+        res
     }
 
     pub fn git_mutate_file(
@@ -296,20 +333,22 @@ impl BackendRuntime {
         resource: &ResourceRef,
         action: GitFileMutationAction,
     ) -> AppResult<()> {
-        match self.host_for_project(project_id) {
+        let host = self.host_for_project(project_id);
+        let res = match host {
             HostId::Local => self
                 .inner
                 .engine
                 .git_mutate_file(project_id, resource, action),
-            host => self
+            remote => self
                 .remote_git_mutate_resources(
-                    host,
+                    remote,
                     project_id,
                     std::slice::from_ref(resource),
                     action,
                 )
                 .map(|_| ()),
-        }
+        };
+        self.invalidate_res_if_ok(host, project_id, resource, res)
     }
 
     pub fn git_stage(&self, project_id: &str, resource: &ResourceRef) -> AppResult<()> {
@@ -321,10 +360,12 @@ impl BackendRuntime {
     }
 
     pub fn git_commit(&self, project_id: &str, root_id: &str, message: &str) -> AppResult<()> {
-        match self.host_for_project(project_id) {
+        let host = self.host_for_project(project_id);
+        let res = match host {
             HostId::Local => self.inner.engine.git_commit(project_id, root_id, message),
-            host => self.remote_git_commit(host, project_id, root_id, Some(message), None),
-        }
+            remote => self.remote_git_commit(remote, project_id, root_id, Some(message), None),
+        };
+        self.invalidate_proj_if_ok(host, project_id, res)
     }
 
     pub fn git_amend(
@@ -334,20 +375,22 @@ impl BackendRuntime {
         expected_head_oid: &str,
         message: Option<&str>,
     ) -> AppResult<()> {
-        match self.host_for_project(project_id) {
+        let host = self.host_for_project(project_id);
+        let res = match host {
             HostId::Local => {
                 self.inner
                     .engine
                     .git_amend(project_id, root_id, expected_head_oid, message)
             }
-            host => self.remote_git_commit(
-                host,
+            remote => self.remote_git_commit(
+                remote,
                 project_id,
                 root_id,
                 message,
                 Some(expected_head_oid.to_owned()),
             ),
-        }
+        };
+        self.invalidate_proj_if_ok(host, project_id, res)
     }
 
     pub fn git_undo_last_commit(
@@ -357,18 +400,20 @@ impl BackendRuntime {
         expected_head_oid: &str,
     ) -> AppResult<String> {
         let host = self.host_for_project(project_id);
-        if host.is_remote() {
-            return self.remote_repository(
+        let res = if host.is_remote() {
+            self.remote_repository(
                 host,
                 project_id,
                 root_id,
                 RepositoryOp::UndoLastCommit {
                     shown_sha: expected_head_oid.to_owned(),
                 },
-            );
-        }
-        self.inner
-            .engine
-            .git_undo_last_commit(project_id, root_id, expected_head_oid)
+            )
+        } else {
+            self.inner
+                .engine
+                .git_undo_last_commit(project_id, root_id, expected_head_oid)
+        };
+        self.invalidate_proj_if_ok(host, project_id, res)
     }
 }

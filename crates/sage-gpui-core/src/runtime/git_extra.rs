@@ -109,13 +109,19 @@ impl BackendRuntime {
         root_id: &str,
         branch: &str,
     ) -> AppResult<()> {
-        match self.host_for_project(project_id) {
+        let host = self.host_for_project(project_id);
+        let res = match host {
             HostId::Local => self
                 .inner
                 .engine
                 .git_checkout_branch(project_id, root_id, branch),
-            host => self.remote_git_checkout_branch(host, project_id, root_id, branch),
+            remote => self.remote_git_checkout_branch(remote, project_id, root_id, branch),
+        };
+        if res.is_ok() {
+            self.shared_diff_cache()
+                .invalidate_project(host, project_id);
         }
+        res
     }
 
     pub fn git_branch_details(

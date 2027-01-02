@@ -53,20 +53,7 @@ pub(crate) fn is_utf16(bytes: &[u8]) -> bool {
 
 pub fn decode_text(mut bytes: Vec<u8>) -> AppResult<(String, TextEncoding)> {
     if let Some(units) = bytes.strip_prefix(UTF16_LE_BOM) {
-        let (pairs, rest) = units.as_chunks::<2>();
-        let text = String::from_utf16(
-            &pairs
-                .iter()
-                .map(|p| u16::from_le_bytes(*p))
-                .collect::<Vec<_>>(),
-        );
-        return match text {
-            Ok(text) if rest.is_empty() => {
-                reject_binary(text.as_bytes())?;
-                Ok((text, TextEncoding::Utf16Le))
-            }
-            _ => Err(unreadable()),
-        };
+        return decode_utf16_le(units).map(|text| (text, TextEncoding::Utf16Le));
     }
     reject_binary(&bytes)?;
     let encoding = if bytes.starts_with(UTF8_BOM) {
@@ -77,15 +64,55 @@ pub fn decode_text(mut bytes: Vec<u8>) -> AppResult<(String, TextEncoding)> {
     };
     match String::from_utf8(bytes) {
         Ok(text) => Ok((text, encoding)),
-        Err(error) if encoding == TextEncoding::Utf8 => error
-            .as_bytes()
-            .iter()
-            .map(|byte| from_windows_1252(*byte))
-            .collect::<Option<String>>()
-            .map(|text| (text, TextEncoding::Windows1252))
-            .ok_or_else(unreadable),
+        Err(error) if encoding == TextEncoding::Utf8 => {
+            decode_windows_1252(error.as_bytes()).map(|text| (text, TextEncoding::Windows1252))
+        }
         Err(_) => Err(unreadable()),
     }
+}
+
+/// Decodes `bytes` from a borrowed slice without cloning the input buffer,
+/// borrowing directly on UTF-8 (with or without BOM) and allocating only for
+/// UTF-16LE or Windows-1252 conversion (`#1407`).
+pub fn decode_text_slice(bytes: &[u8]) -> AppResult<(Cow<'_, str>, TextEncoding)> {
+    if let Some(units) = bytes.strip_prefix(UTF16_LE_BOM) {
+        return decode_utf16_le(units).map(|text| (Cow::Owned(text), TextEncoding::Utf16Le));
+    }
+    reject_binary(bytes)?;
+    let (body, encoding) = if let Some(rest) = bytes.strip_prefix(UTF8_BOM) {
+        (rest, TextEncoding::Utf8WithBom)
+    } else {
+        (bytes, TextEncoding::Utf8)
+    };
+    match std::str::from_utf8(body) {
+        Ok(text) => Ok((Cow::Borrowed(text), encoding)),
+        Err(_) if encoding == TextEncoding::Utf8 => {
+            decode_windows_1252(body).map(|text| (Cow::Owned(text), TextEncoding::Windows1252))
+        }
+        Err(_) => Err(unreadable()),
+    }
+}
+
+fn decode_utf16_le(units: &[u8]) -> AppResult<String> {
+    let (pairs, rest) = units.as_chunks::<2>();
+    if !rest.is_empty() {
+        return Err(unreadable());
+    }
+    let mut text = String::with_capacity(pairs.len());
+    for decoded in char::decode_utf16(pairs.iter().map(|pair| u16::from_le_bytes(*pair))) {
+        let ch = decoded.map_err(|_| unreadable())?;
+        text.push(ch);
+    }
+    reject_binary(text.as_bytes())?;
+    Ok(text)
+}
+
+fn decode_windows_1252(bytes: &[u8]) -> AppResult<String> {
+    bytes
+        .iter()
+        .map(|byte| from_windows_1252(*byte))
+        .collect::<Option<String>>()
+        .ok_or_else(unreadable)
 }
 
 pub fn encode_text(text: &str, encoding: TextEncoding) -> AppResult<Cow<'_, [u8]>> {

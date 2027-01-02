@@ -1,12 +1,16 @@
 //! Headless `sage-host` daemon, IPC transport, stdio proxy, and pairing helpers.
 
+pub mod byte_queue;
 pub mod control;
 pub mod daemon;
 mod daemon_client;
+mod daemon_lanes;
 pub mod daemon_queue;
 mod daemon_rpc;
+mod daemon_terminals;
 mod daemon_tunnels;
 mod daemon_wire;
+mod daemon_writer;
 mod device_access;
 pub mod ipc;
 mod load_watch;

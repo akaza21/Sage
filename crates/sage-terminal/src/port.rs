@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -14,8 +14,9 @@ use crate::{
     backend::{TerminalFactory, TerminalProcess, TerminalSpawnFailure},
     output::TerminalOutputBuffer,
     types::{
-        CreatedTerminal, INPUT_BYTES, TerminalError, TerminalHandle, TerminalOutputPage,
-        TerminalRevision, TerminalScope, TerminalSessionId, validate_dimensions,
+        CreatedTerminal, INPUT_BYTES, MAX_REMOTE_WRITE_BATCH_BYTES, TerminalError, TerminalHandle,
+        TerminalOutputPage, TerminalRevision, TerminalScope, TerminalSessionId, split_input_chunks,
+        validate_dimensions,
     },
 };
 
@@ -108,6 +109,22 @@ impl TerminalSessionPort {
     pub fn active_session_count(&self) -> Result<usize, TerminalError> {
         let sessions = self.sessions.lock().map_err(|_| TerminalError::Backend)?;
         Ok(sessions.len())
+    }
+
+    pub fn session_count_for_project(
+        &self,
+        project: &SageProjectId,
+    ) -> Result<usize, TerminalError> {
+        let sessions = self.sessions.lock().map_err(|_| TerminalError::Backend)?;
+        Ok(sessions
+            .values()
+            .filter(|s| &s.scope.project == project)
+            .count())
+    }
+
+    pub fn total_buffered_output_bytes(&self) -> Result<usize, TerminalError> {
+        let sessions = self.sessions.lock().map_err(|_| TerminalError::Backend)?;
+        Ok(sessions.values().map(|s| s.output.buffered_bytes()).sum())
     }
 
     pub async fn create(
@@ -221,6 +238,38 @@ impl TerminalSessionPort {
         .await
     }
 
+    /// Writes up to `MAX_REMOTE_WRITE_BATCH_BYTES` in order, splitting on UTF-8
+    /// boundaries into `<= INPUT_BYTES` host PTY slices with bounded backpressure retry on `Busy`.
+    pub async fn write_input_batch(
+        &self,
+        authority: &dyn TerminalAuthority,
+        scope: &TerminalScope,
+        handle: TerminalHandle,
+        data: &[u8],
+    ) -> Result<(), TerminalError> {
+        if data.is_empty() || data.len() > MAX_REMOTE_WRITE_BATCH_BYTES {
+            return Err(TerminalError::InvalidInput);
+        }
+        const MAX_BUSY_RETRIES: u32 = 8;
+        for chunk in split_input_chunks(data, INPUT_BYTES) {
+            let mut attempt = 0_u32;
+            loop {
+                match self
+                    .with_session(authority, scope, handle, |s| s.process.write(chunk))
+                    .await
+                {
+                    Ok(()) => break,
+                    Err(TerminalError::Busy) if attempt < MAX_BUSY_RETRIES => {
+                        attempt += 1;
+                        tokio::time::sleep(Duration::from_millis(5 * u64::from(attempt))).await;
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub async fn resize(
         &self,
         authority: &dyn TerminalAuthority,
@@ -271,9 +320,8 @@ impl TerminalSessionPort {
         project: &SageProjectId,
         chat: &SageChatId,
     ) -> Result<(), TerminalError> {
-        self.terminate_matching(|scope| {
-            &scope.project == project && scope.chat.as_ref() == Some(chat)
-        })
+        self.terminate_where(|s| &s.scope.project == project && s.scope.chat.as_ref() == Some(chat))
+            .map(|_| ())
     }
 
     pub fn project_changed(
@@ -281,13 +329,50 @@ impl TerminalSessionPort {
         project: &SageProjectId,
         generation: ProjectGeneration,
     ) -> Result<(), TerminalError> {
-        self.terminate_matching(|scope| &scope.project != project || scope.generation != generation)
+        self.terminate_where(|s| &s.scope.project != project || s.scope.generation != generation)
+            .map(|_| ())
     }
 
     /// Terminates all sessions belonging to `project`, leaving terminals owned by
     /// other live projects untouched.
     pub fn close_project(&self, project: &SageProjectId) -> Result<(), TerminalError> {
-        self.terminate_matching(|scope| &scope.project == project)
+        self.terminate_where(|s| &s.scope.project == project)
+            .map(|_| ())
+    }
+
+    /// Terminates sessions whose project is absent from `live_projects` and returns how many ended.
+    pub fn retain_projects(
+        &self,
+        live_projects: &HashSet<SageProjectId>,
+    ) -> Result<usize, TerminalError> {
+        self.terminate_where(|s| !live_projects.contains(&s.scope.project))
+    }
+
+    /// Reaps every session whose PTY process has already exited, releasing its output buffer.
+    pub fn reap_exited_sessions(&self) -> Result<usize, TerminalError> {
+        self.terminate_where(|s| s.output.is_exited())
+    }
+
+    /// Releases a single session only if its process has already exited; leaves running shells alone.
+    pub fn release_exited_session(
+        &self,
+        scope: &TerminalScope,
+        handle: TerminalHandle,
+    ) -> Result<bool, TerminalError> {
+        let mut sessions = self.sessions.lock().map_err(|_| TerminalError::Backend)?;
+        let Some(session) = sessions.get_mut(&handle.id) else {
+            return Ok(false);
+        };
+        if session.scope != *scope || session.revision != handle.revision {
+            return Err(TerminalError::InvalidScope);
+        }
+        if !session.output.is_exited() {
+            return Ok(false);
+        }
+        session.process.terminate()?;
+        session.output.stop();
+        sessions.remove(&handle.id);
+        Ok(true)
     }
 
     /// Terminates a single session identified by `(scope, handle)` without
@@ -315,25 +400,26 @@ impl TerminalSessionPort {
         // Before the table is locked: a create that inserts after this sees
         // the new count and ends its own shell.
         self.shutdowns.fetch_add(1, Ordering::SeqCst);
-        self.terminate_matching(|_| true)
+        self.terminate_where(|_| true).map(|_| ())
     }
 
-    fn terminate_matching(
+    fn terminate_where(
         &self,
-        predicate: impl Fn(&TerminalScope) -> bool,
-    ) -> Result<(), TerminalError> {
+        predicate: impl Fn(&Session) -> bool,
+    ) -> Result<usize, TerminalError> {
         let mut sessions = self.sessions.lock().map_err(|_| TerminalError::Backend)?;
-        let ids = sessions
+        let ids: Vec<_> = sessions
             .iter()
-            .filter(|(_, session)| predicate(&session.scope))
+            .filter(|(_, s)| predicate(s))
             .map(|(id, _)| *id)
-            .collect::<Vec<_>>();
-        let mut failed = false;
+            .collect();
+        let (mut ended, mut failed) = (0, false);
         for id in ids {
             if let Some(session) = sessions.get_mut(&id) {
                 if session.process.terminate().is_ok() {
                     session.output.stop();
                     sessions.remove(&id);
+                    ended += 1;
                 } else {
                     failed = true;
                 }
@@ -342,7 +428,7 @@ impl TerminalSessionPort {
         if failed {
             Err(TerminalError::Backend)
         } else {
-            Ok(())
+            Ok(ended)
         }
     }
 }

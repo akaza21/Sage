@@ -107,7 +107,7 @@ pub fn agent_writes(
     undone: &str,
     files: &HashSet<FileKey>,
 ) -> Result<HashMap<FileKey, AgentWrites>, StoreError> {
-    let connection = database.connection();
+    let connection = database.read_connection();
     let mut recorded = recorded(&connection, session)?;
     recorded.retain(|file, _| files.contains(file));
     let mut writes: HashMap<FileKey, AgentWrites> = HashMap::new();

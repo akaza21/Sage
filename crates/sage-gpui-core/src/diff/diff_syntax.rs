@@ -3,17 +3,16 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use gpui::{HighlightStyle, SharedString};
+use gpui::HighlightStyle;
 use gpui_component::highlighter::HighlightTheme;
 use sage_domain::editor::{DiffLine, FileDiff};
 use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
-use similar::{ChangeTag, TextDiff};
 
 use crate::highlight::highlight_code_lines;
 use crate::runtime::BackendRuntime;
 
-use super::diff_model::MAX_DIFF_RENDER_LINE_CHARS;
+use super::diff_runs::MAX_DIFF_RENDER_LINE_CHARS;
 use super::diff_shared::ReviewedChat;
 
 type LineColors = Vec<(Range<usize>, HighlightStyle)>;
@@ -22,7 +21,6 @@ const MAX_SYNTAX_CHUNK_BYTES: usize = 192 * 1024;
 const MAX_SYNTAX_CHUNK_LINES: usize = 4_000;
 const MAX_TOTAL_SYNTAX_BYTES: usize = 1024 * 1024;
 const SYNTAX_CONTEXT_LINES: usize = 32;
-const MAX_WORD_DIFF_BYTES: usize = 512;
 
 #[derive(Default)]
 pub struct DiffSyntax {
@@ -48,6 +46,18 @@ impl DiffSyntax {
 
     pub fn new_line(&self, number: Option<u32>) -> &[(Range<usize>, HighlightStyle)] {
         colors_at(&self.new, number)
+    }
+
+    pub(crate) fn estimated_bytes(&self) -> usize {
+        let side_bytes = |map: &HashMap<u32, LineColors>| -> usize {
+            map.values()
+                .map(|v| {
+                    std::mem::size_of::<(u32, LineColors)>()
+                        + v.len() * std::mem::size_of::<(Range<usize>, HighlightStyle)>()
+                })
+                .sum()
+        };
+        side_bytes(&self.old) + side_bytes(&self.new)
     }
 }
 
@@ -173,7 +183,38 @@ fn colors_at(
         .map_or(&[], Vec::as_slice)
 }
 
-pub type LoadedDiff = (Result<FileDiff, String>, DiffSyntax, bool);
+pub type LoadedDiff = (
+    Result<std::sync::Arc<super::diff_patch::PreparedPatch>, String>,
+    DiffSyntax,
+    bool,
+);
+
+fn diff_cache_key(
+    runtime: &BackendRuntime,
+    project_id: &str,
+    resource: &ResourceRef,
+    scope: Option<&GitDiffScope>,
+    revisions: (u64, u64),
+    chat_scope: Option<(String, Option<String>)>,
+) -> crate::runtime::DiffCacheKey {
+    let immutable_scope = matches!(
+        scope,
+        Some(GitDiffScope::Commit(_) | GitDiffScope::SinceBase { .. })
+    );
+    let (git_revision, editor_save_revision) = if immutable_scope { (0, 0) } else { revisions };
+    crate::runtime::DiffCacheKey {
+        host: runtime.host_for_project(project_id),
+        project_id: project_id.to_owned(),
+        resource: resource.clone(),
+        scope: crate::runtime::DiffCacheScope::from_git(scope),
+        whole_file: true,
+        version: crate::runtime::DiffVersionStamp {
+            git_revision,
+            editor_save_revision,
+            chat_scope,
+        },
+    }
+}
 
 pub fn load_diff(
     runtime: &BackendRuntime,
@@ -181,60 +222,80 @@ pub fn load_diff(
     resource: &ResourceRef,
     scope: Option<GitDiffScope>,
     reviewed: Option<ReviewedChat>,
+    revisions: (u64, u64),
     theme: &HighlightTheme,
 ) -> LoadedDiff {
-    let edits = reviewed.and_then(|(_, edits)| edits);
-    let edits = edits.filter(|_| scope.is_none());
-    let git = runtime.git_whole_file_diff(project_id, resource, scope);
-    let (diff, is_saved) = match edits {
-        Some(edits) => runtime.chat_diff(project_id, &edits, resource, git),
-        None => (git, false),
+    let edits = reviewed
+        .and_then(|(_, edits)| edits)
+        .filter(|_| scope.is_none());
+    let (patch, is_saved) = match edits {
+        None => {
+            let key = diff_cache_key(
+                runtime,
+                project_id,
+                resource,
+                scope.as_ref(),
+                revisions,
+                None,
+            );
+            let res = super::diff_patch::load_or_prepare_patch(runtime, key, || {
+                runtime.git_whole_file_diff(project_id, resource, scope)
+            });
+            (res.map_err(|err| err.public_message()), false)
+        }
+        Some(edits) => {
+            let chat_key = diff_cache_key(
+                runtime,
+                project_id,
+                resource,
+                None,
+                revisions,
+                Some(edits.clone()),
+            );
+            if let Some(hit) = runtime
+                .shared_diff_cache()
+                .get::<super::diff_patch::PreparedPatch>(&chat_key)
+            {
+                (Ok(hit), true)
+            } else {
+                let git_key = diff_cache_key(runtime, project_id, resource, None, revisions, None);
+                let cached_git = runtime
+                    .shared_diff_cache()
+                    .get::<super::diff_patch::PreparedPatch>(&git_key);
+                let git_res = match &cached_git {
+                    Some(hit) => Ok(hit.file_diff().clone()),
+                    None => runtime.git_whole_file_diff(project_id, resource, None),
+                };
+                let (diff, is_saved) = runtime.chat_diff(project_id, &edits, resource, git_res);
+                let patch = match (diff, is_saved, cached_git) {
+                    (Ok(_), false, Some(hit)) => Ok(hit),
+                    (Ok(diff), true, _) => {
+                        let built = super::diff_patch::PreparedPatch::from_file_diff(diff);
+                        runtime.shared_diff_cache().insert(
+                            chat_key,
+                            std::sync::Arc::clone(&built),
+                            built.byte_size(),
+                        );
+                        Ok(built)
+                    }
+                    (Ok(diff), false, None) => {
+                        let built = super::diff_patch::PreparedPatch::from_file_diff(diff);
+                        runtime.shared_diff_cache().insert(
+                            git_key,
+                            std::sync::Arc::clone(&built),
+                            built.byte_size(),
+                        );
+                        Ok(built)
+                    }
+                    (Err(err), _, _) => Err(err.public_message()),
+                };
+                (patch, is_saved)
+            }
+        }
     };
-    let diff = diff.map_err(|err| err.public_message());
-    let syntax = diff.as_ref().map_or_else(
+    let syntax = patch.as_ref().map_or_else(
         |_| DiffSyntax::default(),
-        |diff| DiffSyntax::of(diff, &resource.relative_path, theme),
+        |patch| DiffSyntax::of(patch.file_diff(), &resource.relative_path, theme),
     );
-    (diff, syntax, is_saved)
-}
-
-pub(super) fn compute_word_spans(
-    text: &str,
-    peer: Option<&str>,
-    is_add: Option<bool>,
-) -> Vec<(bool, SharedString)> {
-    let plain = || vec![(false, SharedString::from(text.to_owned()))];
-    let is_short = |text: &&str| text.len() <= MAX_WORD_DIFF_BYTES;
-    let peer = peer.filter(|peer| is_short(peer) && is_short(&text));
-    let (Some(peer_text), Some(added)) = (peer, is_add) else {
-        return plain();
-    };
-    let (old, new, target_tag) = if added {
-        (peer_text, text, ChangeTag::Insert)
-    } else {
-        (text, peer_text, ChangeTag::Delete)
-    };
-    let diff = TextDiff::from_words(old, new);
-    let mut spans: Vec<(bool, String)> = Vec::new();
-    for change in diff.iter_all_changes() {
-        let tag = change.tag();
-        if (added && tag == ChangeTag::Delete) || (!added && tag == ChangeTag::Insert) {
-            continue;
-        }
-        let emphasized = tag == target_tag;
-        if let Some((last_emph, last_text)) = spans.last_mut()
-            && *last_emph == emphasized
-        {
-            last_text.push_str(change.value());
-        } else {
-            spans.push((emphasized, change.value().to_owned()));
-        }
-    }
-    if spans.is_empty() || spans.len() > 64 {
-        return plain();
-    }
-    spans
-        .into_iter()
-        .map(|(e, s)| (e, SharedString::from(s)))
-        .collect()
+    (patch, syntax, is_saved)
 }

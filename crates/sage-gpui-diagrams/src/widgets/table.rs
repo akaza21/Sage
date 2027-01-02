@@ -4,7 +4,7 @@ use std::sync::Arc;
 use gpui::{AnyElement, FontWeight, SharedString, div, prelude::*, px, uniform_list};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Sizable as _, h_flex, v_flex};
-use sage_core::widget_spec::TableFilterBinding;
+use sage_core::widget_spec::{SharedTableData, TableFilterBinding, table_content_fingerprint};
 
 use super::export::export_table_csv;
 use super::nodes::Painter;
@@ -16,17 +16,18 @@ use sage_gpui_core::ui::words;
 
 const ROW_H: f32 = 26.0;
 const MAX_TABLE_BODY_H: f32 = 360.0;
+const MAX_TABLE_CACHE_ENTRIES: usize = 32;
 
 impl WidgetLocalState {
     fn table_view_fingerprint(
         &self,
-        rows_len: usize,
+        content_fp: u64,
         filter_by: &[TableFilterBinding],
         search_key: Option<&str>,
         sort: Option<TableSort>,
     ) -> u64 {
         let mut h = DefaultHasher::new();
-        (rows_len, sort).hash(&mut h);
+        (self.spec_rev, content_fp, sort).hash(&mut h);
         if let Some(k) = search_key {
             self.strings.get(k).hash(&mut h);
         }
@@ -42,7 +43,7 @@ impl WidgetLocalState {
         h.finish()
     }
 
-    fn cached_table_view(
+    pub fn cached_table_view_shared(
         &self,
         path: &str,
         columns: &[String],
@@ -50,31 +51,43 @@ impl WidgetLocalState {
         filter_by: &[TableFilterBinding],
         search_key: Option<&str>,
         sort: Option<TableSort>,
-    ) -> (Arc<Vec<Vec<String>>>, Arc<Vec<usize>>) {
-        let fp = self.table_view_fingerprint(rows.len(), filter_by, search_key, sort);
+    ) -> (Arc<SharedTableData>, Arc<[usize]>) {
+        let content_fp = table_content_fingerprint(columns, rows);
+        let fp = self.table_view_fingerprint(content_fp, filter_by, search_key, sort);
         let mut cache = self.table_cache.borrow_mut();
         if let Some(entry) = cache.get(path)
             && entry.state_hash == fp
-            && entry.rows.len() == rows.len()
+            && entry.data.matches(self.spec_rev, content_fp)
         {
-            return (Arc::clone(&entry.rows), Arc::clone(&entry.shown));
+            return (Arc::clone(&entry.data), Arc::clone(&entry.shown));
         }
-        let rows_arc = cache
+        let data = cache
             .get(path)
-            .filter(|e| e.rows.len() == rows.len())
-            .map(|e| Arc::clone(&e.rows))
-            .unwrap_or_else(|| Arc::new(rows.to_vec()));
-        let filtered = self.filter_table_rows(columns, &rows_arc, filter_by, search_key);
-        let shown = Arc::new(sorted_rows(&rows_arc, filtered, sort));
+            .filter(|e| e.data.matches(self.spec_rev, content_fp))
+            .map(|e| Arc::clone(&e.data))
+            .unwrap_or_else(|| {
+                Arc::new(SharedTableData::from_parts(
+                    self.spec_rev,
+                    columns.to_vec(),
+                    rows.to_vec(),
+                ))
+            });
+        let filtered = self.filter_table_rows(&data.columns, &data.rows, filter_by, search_key);
+        let shown: Arc<[usize]> = Arc::from(sorted_rows(&data.rows, filtered, sort));
+        self.table_builds
+            .set(self.table_builds.get().saturating_add(1));
+        if cache.len() >= MAX_TABLE_CACHE_ENTRIES && !cache.contains_key(path) {
+            cache.clear();
+        }
         cache.insert(
             path.to_owned(),
             CachedTableView {
                 state_hash: fp,
-                rows: Arc::clone(&rows_arc),
+                data: Arc::clone(&data),
                 shown: Arc::clone(&shown),
             },
         );
-        (rows_arc, shown)
+        (data, shown)
     }
 }
 
@@ -96,8 +109,8 @@ impl Painter<'_> {
         let p = self.p;
         let local = self.local.read(self.cx);
         let sort = local.sorted.get(path).copied();
-        let (rows_arc, shown) =
-            local.cached_table_view(path, columns, rows, filter_by, search_key, sort);
+        let (table_data, shown) =
+            local.cached_table_view_shared(path, columns, rows, filter_by, search_key, sort);
         let column_width = px(if columns.len() <= 3 { 84.0 } else { 72.0 });
         let header = columns.iter().enumerate().map(|(column, name)| {
             let arrow = match sort.filter(|sort| sort.column == column) {
@@ -133,8 +146,7 @@ impl Painter<'_> {
             .into_any_element()
         });
 
-        let export_cols = columns.to_vec();
-        let (export_rows, export_shown) = (Arc::clone(&rows_arc), Arc::clone(&shown));
+        let (export_data, export_shown) = (Arc::clone(&table_data), Arc::clone(&shown));
         let export_title = caption.unwrap_or("widget-table").to_owned();
         let state = self.state.clone();
         let export_btn = Button::new(SharedString::from(format!("widget-tbl-csv-{path}")))
@@ -145,11 +157,11 @@ impl Painter<'_> {
             .on_click(move |_, window, cx| {
                 let refs: Vec<&[String]> = export_shown
                     .iter()
-                    .filter_map(|&idx| export_rows.get(idx).map(Vec::as_slice))
+                    .filter_map(|&idx| export_data.rows.get(idx).map(Vec::as_slice))
                     .collect();
                 export_table_csv(
                     &export_title,
-                    &export_cols,
+                    &export_data.columns,
                     &refs,
                     state.clone(),
                     window,
@@ -196,7 +208,7 @@ impl Painter<'_> {
                 .into_any_element()
         } else {
             let body_h = (shown.len() as f32 * ROW_H + 2.0).clamp(ROW_H, MAX_TABLE_BODY_H);
-            let rows_owned = Arc::clone(&rows_arc);
+            let data_owned = Arc::clone(&table_data);
             let shown_list = Arc::clone(&shown);
             let path_owned = path.to_owned();
             let list_id =
@@ -206,7 +218,7 @@ impl Painter<'_> {
                     .map(|place| {
                         let row = shown_list[place];
                         let selector = format!("widget-tbl-{path_owned}-r{place}-src-{row}");
-                        let cells = rows_owned[row].iter().map(|cell| {
+                        let cells = data_owned.rows[row].iter().map(|cell| {
                             words(12.0, p.text_body, cell.clone())
                                 .flex_1()
                                 .min_w(column_width)

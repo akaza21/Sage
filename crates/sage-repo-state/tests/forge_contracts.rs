@@ -32,7 +32,7 @@ fn main() {
     {
         std::process::exit(fake_gh(&dir));
     }
-    let contracts: [fn(); 11] = [
+    let contracts: [fn(); 13] = [
         merged_refresh_reaches_every_linked_chat,
         failures_classify_without_overwriting_or_leaking,
         batches_stay_within_four_graphql_calls,
@@ -44,6 +44,8 @@ fn main() {
         a_full_registry_drops_its_oldest_links_also_after_a_restart,
         long_descriptions_are_left_out_and_an_answer_too_long_is_an_error,
         links_keep_their_order_when_seen_again_and_after_a_restart,
+        overlapping_triggers_dedup_and_branch_lru_reuses_fresh_state,
+        gh_config_account_switch_partitions_and_purges_cached_prs,
     ];
     for contract in contracts {
         contract();
@@ -110,8 +112,14 @@ fn fake_gh(dir: &Path) -> i32 {
                 }
                 _ => {}
             }
-            if args.iter().any(|a| a.starts_with("h=")) {
-                let delay = script["delay_ms"].as_u64().unwrap_or(0);
+            let delay = if let Some(all_ms) = script["all_delay_ms"].as_u64() {
+                all_ms
+            } else if args.iter().any(|a| a.starts_with("h=")) {
+                script["delay_ms"].as_u64().unwrap_or(0)
+            } else {
+                0
+            };
+            if delay > 0 {
                 std::thread::sleep(Duration::from_millis(delay));
             }
             say(&answer.to_string());
@@ -756,13 +764,73 @@ fn long_descriptions_are_left_out_and_an_answer_too_long_is_an_error() {
     let first = || h.service.chat_pull_requests("chat").remove(0);
     h.service.link_chat_pull_requests("chat", &urls([1]));
     wait_until("open", || first().state == PullRequestState::Open);
-    assert_eq!(first().body_preview.as_deref(), Some("body"));
+    assert_eq!(
+        first().body_preview,
+        None,
+        "summary-only fetch must omit bodyText"
+    );
+    assert!(
+        h.graphql_calls()
+            .iter()
+            .all(|call| !call.iter().any(|arg| arg.contains("bodyText"))),
+        "summary query must contain 0 bodyText fields: {:?}",
+        h.graphql_calls()
+    );
 
-    let merged = json!({ "auth": "ok", "graphql": "large", "prs": { "octo/app#1": "MERGED" } });
-    h.script(merged);
+    // Explicit detail demand fetches bodyText for the requested PR only.
+    let before_body = h.graphql_calls().len();
+    h.service
+        .ensure_pull_request_body_previews_for_urls(&urls([1]));
+    wait_until("body preview loaded", || {
+        first().body_preview.as_deref() == Some("body")
+    });
+    assert_eq!(h.graphql_calls().len(), before_body + 1);
+    assert!(
+        h.graphql_calls()
+            .last()
+            .unwrap()
+            .iter()
+            .any(|arg| arg.contains("bodyText"))
+    );
+    // Repeated detail demand after preview is populated spawns 0 extra gh calls.
+    h.service
+        .ensure_pull_request_body_previews_for_urls(&urls([1]));
+    std::thread::sleep(Duration::from_millis(120));
+    assert_eq!(h.graphql_calls().len(), before_body + 1);
+
+    // Subsequent summary refresh updates state with 0 bodyText while preserving preview.
+    let before_summary = h.graphql_calls().len();
+    h.script(json!({ "auth": "ok", "prs": { "octo/app#1": "MERGED" } }));
     h.service.refresh_chat_pull_requests("chat");
     wait_until("merged", || first().state == PullRequestState::Merged);
     assert_eq!(first().body_preview.as_deref(), Some("body"));
+    assert!(
+        !h.graphql_calls()[before_summary..]
+            .iter()
+            .any(|call| call.iter().any(|arg| arg.contains("bodyText")))
+    );
+
+    // Oversized body on explicit detail demand falls back to compact summary cleanly.
+    let large = Harness::new(json!({
+        "auth": "ok",
+        "graphql": "large",
+        "prs": { "octo/app#1": "OPEN" }
+    }));
+    large.service.link_chat_pull_requests("chat", &urls([1]));
+    wait_until("large summary open", || {
+        large.state("chat") == [PullRequestState::Open]
+    });
+    let calls_before_large = large.graphql_calls().len();
+    large
+        .service
+        .ensure_pull_request_body_previews_for_urls(&urls([1]));
+    wait_until("compact fallback ran", || {
+        large.graphql_calls().len() >= calls_before_large + 2
+    });
+    let large_pr = large.service.chat_pull_requests("chat").remove(0);
+    assert_eq!(large_pr.state, PullRequestState::Open);
+    assert_eq!(large_pr.body_preview, None);
+    assert_eq!(large_pr.last_error, None);
 
     h.script(json!({ "auth": "ok", "graphql": "always_huge" }));
     h.service.refresh_chat_pull_requests("chat");
@@ -799,4 +867,266 @@ fn links_keep_their_order_when_seen_again_and_after_a_restart() {
         assert_eq!(numbers(&h.service.chat_pull_requests(chat)), order);
         assert_eq!(numbers(&restarted.chat_pull_requests(chat)), order);
     }
+}
+
+fn overlapping_triggers_dedup_and_branch_lru_reuses_fresh_state() {
+    let repo = |name: &str| repository(&format!("https://github.com/octo/{name}.git"));
+    let mut prs = serde_json::Map::new();
+    for n in 1..=8_u64 {
+        prs.insert(format!("octo/one#{n}"), json!("OPEN"));
+    }
+    let h = Harness::with(
+        json!({
+            "auth": "ok",
+            "all_delay_ms": 200,
+            "prs": prs,
+            "branch": { "octo/one": 11, "octo/two": 22 }
+        }),
+        std::env::current_exe().unwrap(),
+        HashMap::from([("p1".into(), repo("one")), ("p2".into(), repo("two"))]),
+    );
+    h.activate("p1");
+    h.activate("p2");
+
+    // Overlapping chat link + branch subscribe + 100 rapid focus events must coalesce
+    // without launching duplicate gh processes for identical in-flight/fresh keys.
+    let one_urls: Vec<String> = (1..=8)
+        .map(|n| format!("https://github.com/octo/one/pull/{n}"))
+        .collect();
+    h.service.link_chat_pull_requests("chat-1", &one_urls);
+    h.service.subscribe_branch_pull_requests(Some("p1"));
+    for _ in 0..100 {
+        h.service.window_focused(None);
+    }
+    wait_until("chat and p1 branch loaded", || {
+        h.state("chat-1") == [PullRequestState::Open; 8]
+            && numbers(&h.service.branch_pull_requests("p1")) == [11]
+    });
+    std::thread::sleep(Duration::from_millis(150));
+    let calls_after_burst = h.graphql_calls();
+    assert!(
+        calls_after_burst.len() <= 2,
+        "100 focus events + link + branch subscribe must not duplicate gh calls: {calls_after_burst:?}"
+    );
+    assert!(
+        calls_after_burst
+            .iter()
+            .all(|call| !call.iter().any(|arg| arg.contains("bodyText"))),
+        "summary burst must request 0 bodyText bytes"
+    );
+
+    // Branch LRU cache: switching p1 -> p2 -> p1 reuses fresh p1 with 0 gh calls.
+    h.service.subscribe_branch_pull_requests(Some("p2"));
+    wait_until("p2 loaded", || {
+        numbers(&h.service.branch_pull_requests("p2")) == [22]
+    });
+    let calls_before_return = h.graphql_calls().len();
+    h.service.subscribe_branch_pull_requests(Some("p1"));
+    wait_until("p1 restored from LRU cache", || {
+        numbers(&h.service.branch_pull_requests("p1")) == [11]
+    });
+    std::thread::sleep(Duration::from_millis(150));
+    assert_eq!(
+        h.graphql_calls().len(),
+        calls_before_return,
+        "returning to a fresh cached branch must launch 0 gh calls"
+    );
+
+    // Explicit refresh bypasses branch LRU cache.
+    h.service.refresh_branch_pull_requests();
+    wait_until("explicit branch refresh ran", || {
+        h.graphql_calls().len() == calls_before_return + 1
+    });
+}
+
+fn gh_config_account_switch_partitions_and_purges_cached_prs() {
+    let dir_a = TestTempDir::new("repo-state-acct-a");
+    let dir_b = TestTempDir::new("repo-state-acct-b");
+    let cfg_a = dir_a.path().join("gh-a");
+    let cfg_b = dir_b.path().join("gh-b");
+    std::fs::create_dir_all(&cfg_a).unwrap();
+    std::fs::create_dir_all(&cfg_b).unwrap();
+    std::fs::write(
+        cfg_a.join(SCRIPT),
+        json!({
+            "auth": "ok",
+            "prs": { "octo/private#42": "OPEN" },
+            "branch": { "octo/private": 11 }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        cfg_b.join(SCRIPT),
+        json!({
+            "auth": "ok",
+            "prs": {},
+            "branch": { "octo/private": 99 }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let gh_a = GhConfig {
+        program: std::env::current_exe().unwrap(),
+        env_overrides: vec![
+            ("GH_CONFIG_DIR".into(), OsString::from(&cfg_a)),
+            (
+                "GH_TOKEN".into(),
+                OsString::from("ghp_accountOneSecretToken00001"),
+            ),
+        ],
+        timeout: Duration::from_secs(10),
+    };
+    let gh_b = GhConfig {
+        program: std::env::current_exe().unwrap(),
+        env_overrides: vec![
+            ("GH_CONFIG_DIR".into(), OsString::from(&cfg_b)),
+            (
+                "GH_TOKEN".into(),
+                OsString::from("ghp_accountTwoSecretToken00002"),
+            ),
+        ],
+        timeout: Duration::from_secs(10),
+    };
+    assert_ne!(
+        gh_a.account_identity_fingerprint("github.com"),
+        gh_b.account_identity_fingerprint("github.com")
+    );
+    // Changing hosts.yml inside the same config dir also changes the fingerprint.
+    let gh_hosts = GhConfig {
+        program: std::env::current_exe().unwrap(),
+        env_overrides: vec![("GH_CONFIG_DIR".into(), OsString::from(&cfg_a))],
+        timeout: Duration::from_secs(10),
+    };
+    std::fs::write(cfg_a.join("hosts.yml"), "github.com:\n  user: alice\n").unwrap();
+    let fp_alice = gh_hosts.account_identity_fingerprint("github.com");
+    std::fs::write(cfg_a.join("hosts.yml"), "github.com:\n  user: bob\n").unwrap();
+    let fp_bob = gh_hosts.account_identity_fingerprint("github.com");
+    assert_ne!(fp_alice, fp_bob);
+
+    let root = repository("https://github.com/octo/private.git");
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let settings = SettingsStore::open(&dir_a.path().join("settings.db")).unwrap();
+    let svc = service_with(
+        &runtime,
+        &settings,
+        gh_a.clone(),
+        HashMap::from([("p".into(), root.clone())]),
+    );
+    runtime.block_on(svc.refresh_and_wait("p", RefreshReason::ProjectActivated));
+
+    let url = vec!["https://github.com/octo/private/pull/42".to_owned()];
+    svc.link_chat_pull_requests("chat", &url);
+    svc.subscribe_branch_pull_requests(Some("p"));
+    wait_until("account A data fetched", || {
+        svc.chat_pull_requests("chat")
+            .first()
+            .is_some_and(|r| r.state == PullRequestState::Open && r.title.is_some())
+            && numbers(&svc.branch_pull_requests("p")) == [11]
+    });
+    svc.ensure_pull_request_body_previews_for_urls(&url);
+    wait_until("account A body fetched and persisted", || {
+        svc.chat_pull_requests("chat")
+            .first()
+            .is_some_and(|r| r.body_preview.as_deref() == Some("body"))
+            && settings
+                .list_chat_pull_requests("chat")
+                .unwrap()
+                .first()
+                .is_some_and(|r| r.body_preview.as_deref() == Some("body"))
+    });
+
+    // Live switch to account B: private PR metadata and branch cache from account A
+    // must be purged immediately in BOTH RAM and SQLite so nothing leaks across restart.
+    svc.set_gh_config(gh_b.clone());
+    let purged = svc.chat_pull_requests("chat").remove(0);
+    assert_eq!(purged.state, PullRequestState::Unknown);
+    assert_eq!(purged.title, None);
+    assert_eq!(purged.body_preview, None);
+    assert!(svc.branch_pull_requests("p").is_empty());
+    let persisted_after_switch = settings.list_chat_pull_requests("chat").unwrap().remove(0);
+    assert_eq!(persisted_after_switch.state, PullRequestState::Unknown);
+    assert_eq!(persisted_after_switch.title, None);
+    assert_eq!(persisted_after_switch.body_preview, None);
+
+    // Restarting under account B before any refresh must NOT reload account A's private PR.
+    drop(svc);
+    let restarted_b = service_with(
+        &runtime,
+        &settings,
+        gh_b.clone(),
+        HashMap::from([("p".into(), root.clone())]),
+    );
+    wait_until("restarted account B restored placeholder link", || {
+        !restarted_b.chat_pull_requests("chat").is_empty()
+    });
+    let restored_after_live = restarted_b.chat_pull_requests("chat").remove(0);
+    assert_eq!(restored_after_live.state, PullRequestState::Unknown);
+    assert_eq!(restored_after_live.title, None);
+    assert_eq!(restored_after_live.body_preview, None);
+
+    // Refreshing under account B fetches account B's own view (no leak of PR #42 / #11).
+    runtime.block_on(restarted_b.refresh_and_wait("p", RefreshReason::ProjectActivated));
+    restarted_b.subscribe_branch_pull_requests(Some("p"));
+    restarted_b.refresh_all_pull_requests();
+    wait_until("account B branch loaded", || {
+        numbers(&restarted_b.branch_pull_requests("p")) == [99]
+    });
+    let after_b = restarted_b.chat_pull_requests("chat").remove(0);
+    assert_eq!(after_b.title, None);
+    assert_eq!(after_b.body_preview, None);
+    drop(restarted_b);
+
+    // Offline account switch: Account A persists private PR #42 and shuts down cleanly,
+    // then user switches gh credentials externally and restarts under Account B.
+    let offline_settings = SettingsStore::open(&dir_b.path().join("settings-offline.db")).unwrap();
+    let svc_a = service_with(
+        &runtime,
+        &offline_settings,
+        gh_a,
+        HashMap::from([("p".into(), root.clone())]),
+    );
+    svc_a.link_chat_pull_requests("chat", &url);
+    wait_until("offline test account A persisted", || {
+        svc_a
+            .chat_pull_requests("chat")
+            .first()
+            .is_some_and(|r| r.title.is_some())
+            && offline_settings
+                .list_chat_pull_requests("chat")
+                .unwrap()
+                .first()
+                .is_some_and(|r| r.title.is_some())
+    });
+    svc_a.ensure_pull_request_body_previews_for_urls(&url);
+    wait_until("offline test account A body persisted", || {
+        offline_settings
+            .list_chat_pull_requests("chat")
+            .unwrap()
+            .first()
+            .is_some_and(|r| r.body_preview.as_deref() == Some("body"))
+    });
+    drop(svc_a);
+
+    let svc_b = service_with(
+        &runtime,
+        &offline_settings,
+        gh_b,
+        HashMap::from([("p".into(), root)]),
+    );
+    wait_until("offline switch scrubbed persisted PRs on boot", || {
+        svc_b
+            .chat_pull_requests("chat")
+            .first()
+            .is_some_and(|r| r.state == PullRequestState::Unknown)
+            && offline_settings
+                .list_chat_pull_requests("chat")
+                .unwrap()
+                .first()
+                .is_some_and(|r| r.title.is_none() && r.body_preview.is_none())
+    });
+    let scrubbed = svc_b.chat_pull_requests("chat").remove(0);
+    assert_eq!(scrubbed.title, None);
+    assert_eq!(scrubbed.body_preview, None);
 }

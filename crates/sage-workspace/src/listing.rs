@@ -7,8 +7,10 @@ use sage_domain::{
 };
 
 use crate::{
-    Workspace, directory_skip, entry_kind, entry_rank, ignore_rules, join_contract_path,
-    name_order, path_glob, skip_not_found, validate_relative_path,
+    Workspace,
+    dir_cache::{self, DirCache, ListingOptionsSig, RootCacheKey, is_sage_atomic_temp_name},
+    directory_skip, entry_kind, entry_rank, ignore_rules, join_contract_path, name_order,
+    path_glob, skip_not_found, validate_relative_path,
 };
 
 /// Per-directory safety cap for Explorer listings (high enough for huge
@@ -23,6 +25,18 @@ pub struct ListDirectoryOptions<'a> {
     pub excluded: Option<&'a path_glob::PathGlobs>,
     pub skip_root_target: bool,
     pub ignore_rules: Option<&'a ignore_rules::IgnoreRules>,
+}
+
+impl ListDirectoryOptions<'_> {
+    fn cache_sig(&self) -> ListingOptionsSig {
+        ListingOptionsSig {
+            max_entries: self.max_entries,
+            include_byte_len: self.include_byte_len,
+            hide_ignored: self.hide_ignored,
+            excluded_sig: self.excluded.map_or(0, path_glob::PathGlobs::signature),
+            skip_root_target: self.skip_root_target,
+        }
+    }
 }
 
 struct RankedEntry {
@@ -76,7 +90,6 @@ impl Workspace {
     ) -> AppResult<DirectoryListing> {
         let relative_path = self.validate_resource(resource, true)?;
         let directory = self.resolve_existing(&relative_path, true)?;
-        let listing_dir = fs::read_dir(&directory)?;
         let loaded_rules = options.ignore_rules.is_none().then(|| {
             ignore_rules::IgnoreRules::load(
                 &self.root,
@@ -90,9 +103,111 @@ impl Workspace {
             .expect("ignore rules");
         let (chain, folder_ignored) =
             rules.chain_for(&relative_path, ignore_rules::RuleFiles::probe(&directory));
+        self.enumerate_directory(
+            &directory,
+            &relative_path,
+            rules,
+            &chain,
+            folder_ignored,
+            &options,
+        )
+    }
+
+    /// Generation-scoped directory listing backed by the shared [`dir_cache`].
+    /// When `generation` is `Some(gen)` and `force_refresh` is false, reuses
+    /// cached listings, ancestor ignore chains, and negative rule-file probes.
+    pub fn list_directory_cached(
+        &self,
+        resource: &ResourceRef,
+        options: ListDirectoryOptions<'_>,
+        generation: Option<u64>,
+        force_refresh: bool,
+    ) -> AppResult<DirectoryListing> {
+        self.list_directory_with_cache(
+            dir_cache::shared(),
+            resource,
+            options,
+            generation,
+            force_refresh,
+        )
+    }
+
+    /// Same as [`Self::list_directory_cached`] against an explicit [`DirCache`].
+    pub fn list_directory_with_cache(
+        &self,
+        cache: &DirCache,
+        resource: &ResourceRef,
+        options: ListDirectoryOptions<'_>,
+        generation: Option<u64>,
+        force_refresh: bool,
+    ) -> AppResult<DirectoryListing> {
+        if options.ignore_rules.is_some() || (generation.is_none() && !force_refresh) {
+            return self.list_directory_with_options(resource, options);
+        }
+        let relative_path = self.validate_resource(resource, true)?;
+        let root_key = RootCacheKey::new(&self.project_id, &self.root_id);
+        let options_sig = options.cache_sig();
+        if force_refresh {
+            cache.invalidate_root(&self.project_id, &self.root_id);
+        } else if let Some(dir_gen) = generation
+            && let Some(cached) = cache.get_listing(
+                &root_key,
+                self.root_identity,
+                &relative_path,
+                options_sig,
+                dir_gen,
+            )
+        {
+            return Ok(cached);
+        }
+        cache.note_listing_miss();
+        let directory = self.resolve_existing(&relative_path, true)?;
+        let global_excludes = ignore_rules::global_excludes_path();
+        let (rules, chain, folder_ignored, ignore_gen) = cache.chain_for(
+            &root_key,
+            &self.root,
+            self.root_identity,
+            &relative_path,
+            None,
+            true,
+            global_excludes.as_deref(),
+            force_refresh,
+        );
+        let listing = self.enumerate_directory(
+            &directory,
+            &relative_path,
+            &rules,
+            &chain,
+            folder_ignored,
+            &options,
+        )?;
+        if let Some(dir_gen) = generation {
+            cache.put_listing(
+                &root_key,
+                self.root_identity,
+                relative_path,
+                options_sig,
+                dir_gen,
+                ignore_gen,
+                listing.clone(),
+            );
+        }
+        Ok(listing)
+    }
+
+    fn enumerate_directory(
+        &self,
+        directory: &std::path::Path,
+        relative_path: &str,
+        rules: &ignore_rules::IgnoreRules,
+        chain: &ignore_rules::FolderChain,
+        folder_ignored: bool,
+        options: &ListDirectoryOptions<'_>,
+    ) -> AppResult<DirectoryListing> {
+        let listing_dir = fs::read_dir(directory)?;
         if options.hide_ignored && folder_ignored {
             return Ok(DirectoryListing {
-                resource: self.resource_unchecked(&relative_path),
+                resource: self.resource_unchecked(relative_path),
                 entries: Vec::new(),
                 truncated: false,
             });
@@ -116,6 +231,9 @@ impl Workspace {
             let Some(name) = entry_name.to_str().filter(|name| !name.contains('\\')) else {
                 continue;
             };
+            if is_sage_atomic_temp_name(name) {
+                continue;
+            }
             if options.skip_root_target
                 && relative_path.is_empty()
                 && ((cfg!(windows) && name.eq_ignore_ascii_case("target")) || name == "target")
@@ -125,12 +243,12 @@ impl Workspace {
             let Some(file_type) = skip_not_found(entry.file_type())? else {
                 continue;
             };
-            let path = join_contract_path(&relative_path, name);
+            let path = join_contract_path(relative_path, name);
             validate_relative_path(&path, false)?;
             if options.excluded.is_some_and(|ex| ex.matches(&path)) {
                 continue;
             }
-            let ignored = folder_ignored || rules.is_ignored(&chain, &path, file_type.is_dir());
+            let ignored = folder_ignored || rules.is_ignored(chain, &path, file_type.is_dir());
             if options.hide_ignored && ignored {
                 continue;
             }
@@ -145,7 +263,7 @@ impl Workspace {
             let kind = entry_kind(file_type);
             let rank = entry_rank(kind);
             if heap.len() < cap {
-                let Some(byte_len) = entry_byte_len(&entry, &options, file_type)? else {
+                let Some(byte_len) = entry_byte_len(&entry, options, file_type)? else {
                     continue;
                 };
                 admitted += 1;
@@ -165,7 +283,7 @@ impl Workspace {
                     .peek()
                     .is_some_and(|worst| worst.cmp_key(rank, name) == Ordering::Greater);
                 if keep {
-                    let Some(byte_len) = entry_byte_len(&entry, &options, file_type)? else {
+                    let Some(byte_len) = entry_byte_len(&entry, options, file_type)? else {
                         continue;
                     };
                     admitted += 1;
@@ -193,7 +311,7 @@ impl Workspace {
             .collect();
 
         Ok(DirectoryListing {
-            resource: self.resource_unchecked(&relative_path),
+            resource: self.resource_unchecked(relative_path),
             entries,
             truncated,
         })

@@ -231,6 +231,41 @@ pub fn change_sign(kind: DiffLineKind, palette: SagePalette) -> AnyElement {
         .into_any_element()
 }
 
+pub fn render_patch_notice<V: DiffHost>(
+    host: &V,
+    ent: &Entity<V>,
+    patch: Option<&Result<std::sync::Arc<super::diff_patch::PreparedPatch>, String>>,
+    empty_msg: &'static str,
+    palette: SagePalette,
+) -> Option<AnyElement> {
+    let (message, is_error) = match patch {
+        None => {
+            let id = format!("diff-skeleton-{}", ent.entity_id());
+            let skeleton = crate::loading::render_list_skeleton(id, 6, palette, true);
+            return Some(
+                div()
+                    .flex_1()
+                    .size_full()
+                    .p(px(16.0))
+                    .child(skeleton)
+                    .into_any_element(),
+            );
+        }
+        Some(Err(err)) => (format!("Could not load diff: {err}"), true),
+        Some(Ok(p)) if p.file_diff().binary => {
+            ("Binary file — inline diff unavailable.".to_owned(), false)
+        }
+        Some(Ok(p)) if p.file_diff().hunks.is_empty() => (empty_msg.to_owned(), false),
+        Some(Ok(_)) => return None,
+    };
+    Some(with_open_comment(
+        host,
+        ent,
+        empty_notice(message, palette, is_error),
+        palette,
+    ))
+}
+
 pub fn render_diff_notice<V: DiffHost>(
     host: &V,
     ent: &Entity<V>,

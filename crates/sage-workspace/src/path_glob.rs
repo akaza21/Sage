@@ -162,6 +162,16 @@ impl PathGlobs {
         globs
     }
 
+    /// Deterministic 64-bit signature of the compiled exclude rules for cache keying.
+    pub(crate) fn signature(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.names.hash(&mut hasher);
+        self.suffixes.hash(&mut hasher);
+        self.others.hash(&mut hasher);
+        hasher.finish()
+    }
+
     pub fn matches(&self, path: &str) -> bool {
         let name = path.rsplit('/').next().unwrap_or(path);
         if self.names.iter().any(|candidate| candidate == name)

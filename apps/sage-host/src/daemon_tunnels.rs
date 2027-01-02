@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sage_host_protocol::frame::WireFrame;
 use sage_host_protocol::rpc::HostRpcError;
@@ -14,13 +14,23 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::{Notify, mpsc};
 use tokio::task::AbortHandle;
 
+use crate::byte_queue::ByteBoundedSender;
+use crate::daemon_lanes::encode_outbound_frame;
+
 const MAX_CLIENT_TUNNELS: usize = 32;
 const INITIAL_TUNNEL_CREDIT: u64 = 262_144;
 const MAX_TUNNEL_CREDIT: u64 = 4 * 1024 * 1024;
 const TUNNEL_READ_CHUNK_BYTES: usize = 16_384;
 const TUNNEL_CREDIT_REPLENISH_THRESHOLD: u32 = 32_768;
+const TUNNEL_CREDIT_IDLE_FLUSH: Duration = Duration::from_millis(10);
 const TUNNEL_WRITE_QUEUE_CAP: usize = 64;
 const TUNNEL_DIAL_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Default)]
+struct TunnelFlowStats {
+    starvation_events: AtomicU64,
+    credit_starvation_us: AtomicU64,
+}
 
 struct TunnelEntry {
     write_tx: mpsc::Sender<Vec<u8>>,
@@ -46,8 +56,9 @@ pub(crate) struct PendingTunnelRead {
     tcp_read: OwnedReadHalf,
     credit: Arc<AtomicU64>,
     credit_notify: Arc<Notify>,
+    flow_stats: Arc<TunnelFlowStats>,
     open_halves: Arc<AtomicU8>,
-    data_tx: mpsc::Sender<WireFrame>,
+    tunnel_data_tx: ByteBoundedSender<String>,
 }
 
 impl PendingTunnelRead {
@@ -83,7 +94,8 @@ impl ClientTunnels {
         self: &Arc<Self>,
         target_host: &str,
         target_port: u16,
-        data_tx: mpsc::Sender<WireFrame>,
+        control_tx: ByteBoundedSender<String>,
+        tunnel_data_tx: ByteBoundedSender<String>,
     ) -> Result<(u64, PendingTunnelRead), HostRpcError> {
         let addr = validate_loopback_target(target_host, target_port)?;
         if self.lock_entries().len() >= MAX_CLIENT_TUNNELS {
@@ -103,6 +115,7 @@ impl ClientTunnels {
         let (write_tx, write_rx) = mpsc::channel::<Vec<u8>>(TUNNEL_WRITE_QUEUE_CAP);
         let credit = Arc::new(AtomicU64::new(INITIAL_TUNNEL_CREDIT));
         let credit_notify = Arc::new(Notify::new());
+        let flow_stats = Arc::new(TunnelFlowStats::default());
         let open_halves = Arc::new(AtomicU8::new(2));
 
         let mut entries = self.lock_entries();
@@ -115,7 +128,7 @@ impl ClientTunnels {
             tcp_write,
             write_rx,
             Arc::clone(&open_halves),
-            data_tx.clone(),
+            control_tx,
         ));
         entries.insert(
             tunnel_id,
@@ -135,8 +148,9 @@ impl ClientTunnels {
             tcp_read,
             credit,
             credit_notify,
+            flow_stats,
             open_halves,
-            data_tx,
+            tunnel_data_tx,
         };
         Ok((tunnel_id, pending))
     }
@@ -212,31 +226,63 @@ fn validate_loopback_target(host: &str, port: u16) -> Result<SocketAddr, HostRpc
     }
 }
 
+async fn send_encoded_on(tx: &ByteBoundedSender<String>, frame: WireFrame) -> bool {
+    let Some(json) = encode_outbound_frame(frame) else {
+        return true;
+    };
+    let len = json.len();
+    tx.send(json, len).await.is_ok()
+}
+
 async fn pump_tcp_to_wire(mut p: PendingTunnelRead) {
     let mut buf = vec![0_u8; TUNNEL_READ_CHUNK_BYTES];
     let mut stream_seq = 0_u64;
     loop {
         let want = loop {
             let notified = p.credit_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             let avail = p.credit.load(Ordering::Acquire);
             if avail > 0 {
                 break usize::try_from(avail)
                     .unwrap_or(TUNNEL_READ_CHUNK_BYTES)
                     .min(TUNNEL_READ_CHUNK_BYTES);
             }
-            notified.await;
+            let starved_at = Instant::now();
+            p.flow_stats
+                .starvation_events
+                .fetch_add(1, Ordering::Relaxed);
+            let woke = tokio::select! {
+                biased;
+                () = p.tunnel_data_tx.closed() => false,
+                () = notified => true,
+            };
+            let elapsed_us = u64::try_from(starved_at.elapsed().as_micros()).unwrap_or(u64::MAX);
+            p.flow_stats
+                .credit_starvation_us
+                .fetch_add(elapsed_us, Ordering::Relaxed);
+            if !woke {
+                p.tunnels.finish_half(p.tunnel_id, &p.open_halves);
+                return;
+            }
         };
-        match p.tcp_read.read(&mut buf[..want]).await {
+        let read_res = tokio::select! {
+            biased;
+            () = p.tunnel_data_tx.closed() => break,
+            res = p.tcp_read.read(&mut buf[..want]) => res,
+        };
+        match read_res {
             Ok(0) | Err(_) => {
                 stream_seq = stream_seq.saturating_add(1);
-                let _ = p
-                    .data_tx
-                    .send(WireFrame::TunnelData {
+                let _ = send_encoded_on(
+                    &p.tunnel_data_tx,
+                    WireFrame::TunnelData {
                         tunnel_id: p.tunnel_id,
                         stream_seq,
                         chunk: Vec::new(),
-                    })
-                    .await;
+                    },
+                )
+                .await;
                 break;
             }
             Ok(n) => {
@@ -252,7 +298,7 @@ async fn pump_tcp_to_wire(mut p: PendingTunnelRead) {
                     stream_seq,
                     chunk: buf[..n].to_vec(),
                 };
-                if p.data_tx.send(frame).await.is_err() {
+                if !send_encoded_on(&p.tunnel_data_tx, frame).await {
                     break;
                 }
             }
@@ -267,10 +313,32 @@ async fn pump_wire_to_tcp(
     mut tcp_write: OwnedWriteHalf,
     mut write_rx: mpsc::Receiver<Vec<u8>>,
     open_halves: Arc<AtomicU8>,
-    credit_tx: mpsc::Sender<WireFrame>,
+    control_tx: ByteBoundedSender<String>,
 ) {
     let mut unacked = 0_u32;
-    while let Some(chunk) = write_rx.recv().await {
+    loop {
+        let next_chunk = if unacked > 0 {
+            tokio::select! {
+                biased;
+                chunk = write_rx.recv() => chunk,
+                () = tokio::time::sleep(TUNNEL_CREDIT_IDLE_FLUSH) => {
+                    let frame = WireFrame::TunnelCredit {
+                        tunnel_id,
+                        add_bytes: unacked,
+                    };
+                    if !send_encoded_on(&control_tx, frame).await {
+                        break;
+                    }
+                    unacked = 0;
+                    continue;
+                }
+            }
+        } else {
+            write_rx.recv().await
+        };
+        let Some(chunk) = next_chunk else {
+            break;
+        };
         if chunk.is_empty() {
             let _ = tcp_write.shutdown().await;
             break;
@@ -284,7 +352,7 @@ async fn pump_wire_to_tcp(
                 tunnel_id,
                 add_bytes: unacked,
             };
-            if credit_tx.send(frame).await.is_err() {
+            if !send_encoded_on(&control_tx, frame).await {
                 break;
             }
             unacked = 0;

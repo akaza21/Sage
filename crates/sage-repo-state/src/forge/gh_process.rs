@@ -3,7 +3,15 @@
 //! an environment allowlist, a hard timeout and bounded stdout/stderr.
 //! Token values are read only to be redacted from captured output.
 
-use std::{ffi::OsString, path::PathBuf, process::Stdio, time::Duration};
+use std::{
+    collections::hash_map::DefaultHasher,
+    ffi::OsString,
+    hash::{Hash, Hasher},
+    io::Read as _,
+    path::PathBuf,
+    process::Stdio,
+    time::{Duration, UNIX_EPOCH},
+};
 
 use sage_git::gh_program::find_gh;
 use sage_process::process_tree::ProcessTree;
@@ -14,6 +22,7 @@ use super::classify::{ForgeError, bounded, redact};
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_STDOUT_BYTES: usize = 256 * 1024;
 const MAX_STDERR_BYTES: usize = 4 * 1024;
+const MAX_HOSTS_FILE_BYTES: u64 = 64 * 1024;
 /// Variables `gh` may see. `GH_HOST` is left out: Sage passes `--hostname`.
 const ENV_ALLOWLIST: &[&str] = &[
     "PATH",
@@ -89,6 +98,99 @@ impl GhConfig {
             }
         }
         env
+    }
+
+    /// Returns a non-secret discriminant hash of the active `gh` account identity
+    /// for `host` (effective token env var, config directory, and bounded
+    /// `hosts.yml` digest). Never stores, logs, or returns any raw token.
+    pub fn account_identity_fingerprint(&self, host: &str) -> u64 {
+        let env = self.environment();
+        let var = |name: &str| {
+            env.iter()
+                .find(|(existing, _)| existing == name)
+                .map(|(_, value)| value.as_os_str())
+        };
+        let normalized_host = host.to_ascii_lowercase();
+        let mut hasher = DefaultHasher::new();
+        normalized_host.hash(&mut hasher);
+        self.program.hash(&mut hasher);
+
+        let token_vars: &[&str] = if normalized_host == super::url::GITHUB_HOST {
+            &["GH_TOKEN", "GITHUB_TOKEN"]
+        } else {
+            &[
+                "GH_ENTERPRISE_TOKEN",
+                "GITHUB_ENTERPRISE_TOKEN",
+                "GH_TOKEN",
+                "GITHUB_TOKEN",
+            ]
+        };
+        for name in token_vars {
+            name.hash(&mut hasher);
+            if let Some(value) = var(name) {
+                1_u8.hash(&mut hasher);
+                value.hash(&mut hasher);
+            } else {
+                0_u8.hash(&mut hasher);
+            }
+        }
+
+        let config_dir = resolve_gh_config_dir(&var);
+        config_dir.hash(&mut hasher);
+        if let Some(dir) = config_dir {
+            hash_hosts_file(&mut hasher, &dir.join("hosts.yml"));
+        }
+        hasher.finish()
+    }
+}
+
+fn resolve_gh_config_dir<'a>(
+    var: &impl Fn(&str) -> Option<&'a std::ffi::OsStr>,
+) -> Option<PathBuf> {
+    if let Some(dir) = var("GH_CONFIG_DIR").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(dir));
+    }
+    if let Some(xdg) = var("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(xdg).join("gh"));
+    }
+    if cfg!(windows)
+        && let Some(appdata) = var("APPDATA").filter(|v| !v.is_empty())
+    {
+        return Some(PathBuf::from(appdata).join("GitHub CLI"));
+    }
+    var("HOME")
+        .or_else(|| var("USERPROFILE"))
+        .filter(|v| !v.is_empty())
+        .map(|home| PathBuf::from(home).join(".config").join("gh"))
+}
+
+fn hash_hosts_file(hasher: &mut DefaultHasher, path: &std::path::Path) {
+    let Ok(meta) = std::fs::metadata(path) else {
+        0_u8.hash(hasher);
+        return;
+    };
+    if !meta.is_file() {
+        0_u8.hash(hasher);
+        return;
+    }
+    1_u8.hash(hasher);
+    meta.len().hash(hasher);
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .hash(hasher);
+    if meta.len() <= MAX_HOSTS_FILE_BYTES
+        && let Ok(file) = std::fs::File::open(path)
+    {
+        let mut bytes = Vec::with_capacity(meta.len() as usize);
+        if file
+            .take(MAX_HOSTS_FILE_BYTES)
+            .read_to_end(&mut bytes)
+            .is_ok()
+        {
+            bytes.hash(hasher);
+        }
     }
 }
 

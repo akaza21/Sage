@@ -13,16 +13,22 @@
 mod branch_hint;
 mod files_on_disk;
 pub mod forge;
+mod git_compute;
 mod git_state;
 mod pr_api;
+mod pr_apply;
+mod pr_branches;
+mod pr_dedup;
 mod pr_refresh;
 mod pr_snapshot;
 mod prs;
 mod watch;
+mod watch_tracker;
 
-#[cfg(feature = "test-support")]
-use std::sync::Mutex;
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 use sage_core::error::AppResult;
 use sage_workbench_store::{PullRequestRecord, SettingsStore};
@@ -34,7 +40,7 @@ pub use forge::{
 };
 pub use git_state::{ProjectRepoSnapshot, RefreshHold, RefreshReason};
 pub use pr_snapshot::{BranchPullRequestTotal, PullRequestsSnapshot};
-pub use watch::WatchDirtyDirs;
+pub use watch_tracker::WatchDirtyDirs;
 
 /// One verified project root.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,10 +90,7 @@ pub(crate) struct Inner {
     pub(crate) runtime: tokio::runtime::Handle,
     pub(crate) roots: RootsResolver,
     pub(crate) settings: Option<SettingsStore>,
-    #[cfg(feature = "test-support")]
     pub(crate) gh: Mutex<GhConfig>,
-    #[cfg(not(feature = "test-support"))]
-    pub(crate) gh: GhConfig,
     pub(crate) events: RepoStateSink,
     pub(crate) git: git_state::GitStates,
     pub(crate) prs: prs::PrRegistry,
@@ -98,14 +101,7 @@ pub(crate) struct Inner {
 
 impl Inner {
     pub(crate) fn gh(&self) -> GhConfig {
-        #[cfg(feature = "test-support")]
-        {
-            sage_core::sync::lock(&self.gh).clone()
-        }
-        #[cfg(not(feature = "test-support"))]
-        {
-            self.gh.clone()
-        }
+        sage_core::sync::lock(&self.gh).clone()
     }
 }
 
@@ -127,10 +123,7 @@ impl RepoStateService {
             runtime: config.runtime,
             roots: config.roots,
             settings: config.settings,
-            #[cfg(feature = "test-support")]
             gh: Mutex::new(config.gh),
-            #[cfg(not(feature = "test-support"))]
-            gh: config.gh,
             events: config.events,
             git: git_state::GitStates::default(),
             prs: prs::PrRegistry::default(),
@@ -158,9 +151,11 @@ impl RepoStateService {
         &self.inner
     }
 
-    #[cfg(feature = "test-support")]
+    /// Replaces the active `gh` configuration and immediately partitions/purges
+    /// cached pull-request and forge state for any host whose account identity changed.
     pub fn set_gh_config(&self, gh: GhConfig) {
         *sage_core::sync::lock(&self.inner.gh) = gh;
+        pr_refresh::sync_all_identities(&self.inner);
     }
 }
 

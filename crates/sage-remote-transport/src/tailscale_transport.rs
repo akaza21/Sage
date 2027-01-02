@@ -3,36 +3,33 @@
 
 use std::sync::Arc;
 
-use futures_util::{
-    SinkExt, StreamExt,
-    stream::{SplitSink, SplitStream},
-};
-use sage_host_protocol::codec::{
-    CodecError, FramePartAssembler, decode_frame_bytes, encode_frame, split_frame_parts,
-    validate_frame_len,
-};
-use sage_host_protocol::frame::{MAX_UPLOAD_FRAME_BYTES, SOCKET_FRAME_PART_BYTES, WireFrame};
+use futures_util::StreamExt;
+use futures_util::stream::FuturesUnordered;
+use sage_host_protocol::frame::MAX_UPLOAD_FRAME_BYTES;
 use sage_host_protocol::id::{HostInstanceId, RemoteArch, RemoteOsKind};
 use sage_host_protocol::route::HostConnectError;
+use sage_host_protocol::rpc::{
+    BATCH_PROMPT_ATTACHMENT_CHUNK_BYTES, MAX_CONCURRENT_ATTACHMENT_CHUNKS,
+};
 use serde::Deserialize;
 use tokio::net::TcpStream as TokioTcpStream;
-use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::Connector;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
-use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};
 
 use crate::TransportError;
-use crate::session_wire::{BoxFuture, FrameReader, FrameWriter};
+use crate::session_wire::{FrameReader, FrameWriter};
 use crate::tailscale_creds::{to_https_endpoint, to_wss_base, to_wss_endpoint};
 use crate::tailscale_discovery::{
-    TailscaleStatus, probe_tailscale_peers, verify_tailscale_serve_target,
+    TailscaleStatus, invalidate_tailscale_discovery_cache, probe_tailscale_peers,
+    verify_tailscale_serve_target,
 };
 use crate::tailscale_http::{build_rustls_config, https_post};
+use crate::tailscale_wss_frame::map_ws_err;
 
 pub use crate::tailscale_creds::{
     CredentialStore, PairedHostCredential, TlsClientOptions, cred_store_dir, enforce_wss_url,
 };
-
-const ATTACHMENT_CHUNK_BYTES: usize = 48 * 1024;
+pub use crate::tailscale_wss_frame::{TailscaleWssReader, TailscaleWssWriter};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -56,6 +53,21 @@ struct AttachmentWireResponse {
     complete: bool,
 }
 
+fn should_invalidate_discovery(err: &TransportError) -> bool {
+    matches!(
+        err,
+        TransportError::Tailscale { .. }
+            | TransportError::Connect(HostConnectError::AuthExpired | HostConnectError::AuthFailed)
+            | TransportError::HttpStatus {
+                status: 401 | 403,
+                ..
+            }
+            | TransportError::Tls { .. }
+            | TransportError::Io(_)
+            | TransportError::Timeout
+    )
+}
+
 pub async fn pair_with_host(
     wss_url: &str,
     code: &str,
@@ -77,11 +89,17 @@ pub async fn pair_with_host_pinned(
     let endpoint = to_https_endpoint(wss_url, "/sage/v1/pair", None)?;
     let discovered_tailnet = if let Some(expected_tailnet) = pinned_tailnet {
         let status = probe_tailscale_peers().await?;
-        verify_tailscale_serve_target(&status, Some(expected_tailnet), None)?;
+        if let Err(err) = verify_tailscale_serve_target(&status, Some(expected_tailnet), None) {
+            invalidate_tailscale_discovery_cache();
+            return Err(err);
+        }
         status.tailnet_name
     } else if tls.connect_addr.is_none() {
         if let Ok(status) = probe_tailscale_peers().await {
-            verify_tailscale_serve_target(&status, None, None)?;
+            if let Err(err) = verify_tailscale_serve_target(&status, None, None) {
+                invalidate_tailscale_discovery_cache();
+                return Err(err);
+            }
             status.tailnet_name
         } else {
             None
@@ -96,7 +114,13 @@ pub async fn pair_with_host_pinned(
     .map_err(|e| TransportError::InvalidUrl {
         reason: e.to_string(),
     })?;
-    let resp_bytes = https_post(endpoint, None, "application/json", &[], body, tls.clone()).await?;
+    let resp_bytes = https_post(endpoint, None, "application/json", &[], body, tls.clone())
+        .await
+        .inspect_err(|err| {
+            if should_invalidate_discovery(err) {
+                invalidate_tailscale_discovery_cache();
+            }
+        })?;
     let parsed: PairWireResponse =
         serde_json::from_slice(&resp_bytes).map_err(|e| TransportError::Tls {
             detail: e.to_string(),
@@ -128,7 +152,12 @@ pub async fn mint_ws_ticket(
         b"{}".to_vec(),
         tls.clone(),
     )
-    .await?;
+    .await
+    .inspect_err(|err| {
+        if should_invalidate_discovery(err) {
+            invalidate_tailscale_discovery_cache();
+        }
+    })?;
     let parsed: WsTicketResponse =
         serde_json::from_slice(&resp_bytes).map_err(|e| TransportError::Tls {
             detail: e.to_string(),
@@ -150,39 +179,59 @@ pub async fn upload_prompt_attachment(
         });
     }
     let endpoint = to_https_endpoint(wss_url, "/sage/v1/attachments", None)?;
-    let chunks: Vec<&[u8]> = bytes.chunks(ATTACHMENT_CHUNK_BYTES).collect();
+    let chunks: Vec<&[u8]> = bytes.chunks(BATCH_PROMPT_ATTACHMENT_CHUNK_BYTES).collect();
     let total = chunks.len();
-    for (idx, chunk) in chunks.into_iter().enumerate() {
-        let headers = [
-            ("X-Sage-Upload-Id".to_owned(), upload_id.to_owned()),
-            ("X-Sage-Chunk-Index".to_owned(), idx.to_string()),
-            ("X-Sage-Total-Chunks".to_owned(), total.to_string()),
-            ("X-Sage-Media-Type".to_owned(), media_type.to_owned()),
-        ];
-        let resp = https_post(
-            endpoint.clone(),
-            Some(bearer),
-            media_type,
-            &headers,
-            chunk.to_vec(),
-            tls.clone(),
-        )
-        .await?;
-        let parsed: AttachmentWireResponse =
-            serde_json::from_slice(&resp).map_err(|e| TransportError::Tls {
-                detail: e.to_string(),
-            })?;
-        if idx + 1 == total && !parsed.complete {
-            return Err(TransportError::Tls {
-                detail: "attachment upload incomplete after final chunk".into(),
+    let mut iter = chunks.into_iter().enumerate();
+    let mut in_flight = FuturesUnordered::new();
+    let mut any_complete = false;
+
+    loop {
+        while in_flight.len() < MAX_CONCURRENT_ATTACHMENT_CHUNKS
+            && let Some((idx, chunk)) = iter.next()
+        {
+            let endpoint_c = endpoint.clone();
+            let bearer_c = bearer.to_owned();
+            let media_c = media_type.to_owned();
+            let tls_c = tls.clone();
+            let headers = [
+                ("X-Sage-Upload-Id".to_owned(), upload_id.to_owned()),
+                ("X-Sage-Chunk-Index".to_owned(), idx.to_string()),
+                ("X-Sage-Total-Chunks".to_owned(), total.to_string()),
+                ("X-Sage-Media-Type".to_owned(), media_type.to_owned()),
+            ];
+            let payload = chunk.to_vec();
+            in_flight.push(async move {
+                let resp = https_post(
+                    endpoint_c,
+                    Some(&bearer_c),
+                    &media_c,
+                    &headers,
+                    payload,
+                    tls_c,
+                )
+                .await?;
+                let parsed: AttachmentWireResponse =
+                    serde_json::from_slice(&resp).map_err(|e| TransportError::Tls {
+                        detail: e.to_string(),
+                    })?;
+                Ok::<bool, TransportError>(parsed.complete)
             });
         }
+        let Some(res) = in_flight.next().await else {
+            break;
+        };
+        if res? {
+            any_complete = true;
+        }
+    }
+
+    if !any_complete {
+        return Err(TransportError::Tls {
+            detail: "attachment upload incomplete after all chunks".into(),
+        });
     }
     Ok(())
 }
-
-pub struct TailscaleWssReader(SplitStream<WebSocketStream<MaybeTlsStream<TokioTcpStream>>>);
-pub struct TailscaleWssWriter(SplitSink<WebSocketStream<MaybeTlsStream<TokioTcpStream>>, Message>);
 
 pub struct TailscaleWssTransport;
 
@@ -196,9 +245,18 @@ impl TailscaleWssTransport {
         enforce_wss_url(wss_url)?;
         if let Some(expected_tailnet) = pinned_tailnet {
             let status = probe_tailscale_peers().await?;
-            verify_tailscale_serve_target(&status, Some(expected_tailnet), None)?;
+            if let Err(err) = verify_tailscale_serve_target(&status, Some(expected_tailnet), None) {
+                invalidate_tailscale_discovery_cache();
+                return Err(err);
+            }
         }
-        let (r, w) = Self::connect(wss_url, token, tls).await?;
+        let (r, w) = Self::connect(wss_url, token, tls)
+            .await
+            .inspect_err(|err| {
+                if should_invalidate_discovery(err) {
+                    invalidate_tailscale_discovery_cache();
+                }
+            })?;
         Ok((Box::new(r), Box::new(w)))
     }
 
@@ -210,8 +268,17 @@ impl TailscaleWssTransport {
         tls: &TlsClientOptions,
     ) -> Result<(Box<dyn FrameReader>, Box<dyn FrameWriter>), TransportError> {
         enforce_wss_url(wss_url)?;
-        verify_tailscale_serve_target(status, pinned_tailnet, None)?;
-        let (r, w) = Self::connect(wss_url, token, tls).await?;
+        if let Err(err) = verify_tailscale_serve_target(status, pinned_tailnet, None) {
+            invalidate_tailscale_discovery_cache();
+            return Err(err);
+        }
+        let (r, w) = Self::connect(wss_url, token, tls)
+            .await
+            .inspect_err(|err| {
+                if should_invalidate_discovery(err) {
+                    invalidate_tailscale_discovery_cache();
+                }
+            })?;
         Ok((Box::new(r), Box::new(w)))
     }
 
@@ -277,103 +344,12 @@ impl TailscaleWssTransport {
         };
 
         let (sink, stream_half) = stream.split();
-        Ok((TailscaleWssReader(stream_half), TailscaleWssWriter(sink)))
-    }
-}
-
-impl TailscaleWssReader {
-    pub async fn read_frame(
-        &mut self,
-        assembler: &mut FramePartAssembler,
-    ) -> Result<Option<WireFrame>, TransportError> {
-        loop {
-            match self.0.next().await {
-                Some(Ok(Message::Text(text))) => {
-                    let Some(completed) = assembler.push_part(text.as_bytes())? else {
-                        continue;
-                    };
-                    let frame = decode_frame_bytes(&completed, MAX_UPLOAD_FRAME_BYTES)?;
-                    validate_frame_len(
-                        u32::try_from(completed.len()).unwrap_or(u32::MAX),
-                        frame.max_frame_bytes(),
-                    )?;
-                    return Ok(Some(frame));
-                }
-                Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
-                Some(Ok(Message::Close(_))) | None => {
-                    return if assembler.is_in_progress() {
-                        Err(CodecError::Truncated.into())
-                    } else {
-                        Ok(None)
-                    };
-                }
-                Some(Ok(Message::Binary(_) | Message::Frame(_))) => {
-                    return Err(CodecError::InvalidFramePart.into());
-                }
-                Some(Err(err)) => return Err(map_ws_err(err)),
-            }
-        }
-    }
-}
-
-impl TailscaleWssWriter {
-    pub async fn write_frame(
-        &mut self,
-        frame: &WireFrame,
-        allow_48k_parts: bool,
-    ) -> Result<usize, TransportError> {
-        let json = encode_frame(frame)?;
-        let mut sent = 0;
-        if allow_48k_parts && json.len() > SOCKET_FRAME_PART_BYTES {
-            for part in split_frame_parts(&json)? {
-                sent += part.len();
-                let text = String::from_utf8(part).map_err(|_| CodecError::InvalidUtf8)?;
-                self.0
-                    .send(Message::Text(text.into()))
-                    .await
-                    .map_err(map_ws_err)?;
-            }
-        } else {
-            sent = json.len();
-            self.0
-                .send(Message::Text(json.into()))
-                .await
-                .map_err(map_ws_err)?;
-        }
-        Ok(sent)
-    }
-}
-
-impl FrameReader for TailscaleWssReader {
-    fn read_frame<'a>(
-        &'a mut self,
-        assembler: &'a mut FramePartAssembler,
-    ) -> BoxFuture<'a, Result<Option<WireFrame>, TransportError>> {
-        Box::pin(TailscaleWssReader::read_frame(self, assembler))
-    }
-}
-
-impl FrameWriter for TailscaleWssWriter {
-    fn write_frame<'a>(
-        &'a mut self,
-        frame: &'a WireFrame,
-        allow_48k_parts: bool,
-    ) -> BoxFuture<'a, Result<usize, TransportError>> {
-        Box::pin(TailscaleWssWriter::write_frame(
-            self,
-            frame,
-            allow_48k_parts,
+        Ok((
+            TailscaleWssReader(stream_half),
+            TailscaleWssWriter {
+                sink,
+                scratch: String::new(),
+            },
         ))
-    }
-}
-
-fn map_ws_err(err: tokio_tungstenite::tungstenite::Error) -> TransportError {
-    if let tokio_tungstenite::tungstenite::Error::Http(resp) = &err
-        && resp.status().as_u16() == 401
-    {
-        return TransportError::Connect(HostConnectError::AuthExpired);
-    }
-    TransportError::Tls {
-        detail: err.to_string(),
     }
 }

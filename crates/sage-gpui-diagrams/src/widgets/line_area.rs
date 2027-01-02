@@ -134,50 +134,69 @@ pub fn line_area_domain(rows: &[(String, Vec<Option<f64>>)], filled: bool) -> (f
     (lo, hi)
 }
 
+pub(crate) fn line_area_domain_shared(
+    rows: &[(SharedString, Vec<Option<f64>>)],
+    filled: bool,
+) -> (f64, f64) {
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for (_, vals) in rows {
+        for &v in vals.iter().flatten() {
+            lo = lo.min(v);
+            hi = hi.max(v);
+        }
+    }
+    if !lo.is_finite() || !hi.is_finite() {
+        return (0.0, 1.0);
+    }
+    if filled {
+        lo = lo.min(0.0);
+        hi = hi.max(0.0);
+    }
+    if (hi - lo).abs() < f64::EPSILON {
+        hi = lo + 1.0;
+    }
+    (lo, hi)
+}
+
 pub(crate) struct MultiLineAreaPlot {
     id: ElementId,
-    rows: Vec<(SharedString, Vec<Option<f64>>)>,
-    series_names: Vec<SharedString>,
-    series_colors: Vec<Hsla>,
+    rows: std::sync::Arc<[(SharedString, Vec<Option<f64>>)]>,
+    series_names: std::sync::Arc<[SharedString]>,
+    series_colors: std::sync::Arc<[Hsla]>,
     filled: bool,
     fill_opacity: f32,
     y_gap: f32,
     domain: (f64, f64),
+    tick_labels: Vec<SharedString>,
 }
 
 impl MultiLineAreaPlot {
     pub(crate) fn new(
         id: impl Into<ElementId>,
-        rows: Vec<(String, Vec<Option<f64>>)>,
-        series_names: Vec<SharedString>,
-        series_colors: Vec<Hsla>,
+        rows: std::sync::Arc<[(SharedString, Vec<Option<f64>>)]>,
+        series_names: std::sync::Arc<[SharedString]>,
+        series_colors: std::sync::Arc<[Hsla]>,
         filled: bool,
         fill_opacity: f32,
     ) -> Self {
-        let domain = line_area_domain(&rows, filled);
+        let domain = line_area_domain_shared(&rows, filled);
+        let tick_labels = (0..VALUE_TICKS)
+            .map(|i| {
+                let v = domain.1 - (domain.1 - domain.0) * (i as f64 / (VALUE_TICKS - 1) as f64);
+                format_compact_number(v, Some(1)).into()
+            })
+            .collect();
         Self {
             id: id.into(),
-            rows: rows
-                .into_iter()
-                .map(|(l, v)| (SharedString::from(l), v))
-                .collect(),
+            rows,
             series_names,
             series_colors,
             filled,
             fill_opacity,
             y_gap: MIN_VALUE_GAP,
             domain,
+            tick_labels,
         }
-    }
-
-    fn tick_labels(&self) -> Vec<SharedString> {
-        let (lo, hi) = self.domain;
-        (0..VALUE_TICKS)
-            .map(|i| {
-                let v = hi - (hi - lo) * (i as f64 / (VALUE_TICKS - 1) as f64);
-                format_compact_number(v, Some(1)).into()
-            })
-            .collect()
     }
 
     fn plot_area(&self, bounds: Bounds<Pixels>) -> (f32, f32, f32) {
@@ -219,9 +238,9 @@ impl Plot for MultiLineAreaPlot {
         _cx: &mut App,
     ) -> Vec<AnyElement> {
         self.y_gap = self
-            .tick_labels()
-            .into_iter()
-            .map(|lbl| measure_text_width(&lbl, px(TEXT_SIZE), window) + TEXT_GAP * 2.0)
+            .tick_labels
+            .iter()
+            .map(|lbl| measure_text_width(lbl, px(TEXT_SIZE), window) + TEXT_GAP * 2.0)
             .fold(MIN_VALUE_GAP, f32::max);
         Vec::new()
     }
@@ -248,7 +267,7 @@ impl Plot for MultiLineAreaPlot {
         let y_color = cx.theme().muted_foreground;
         let y_labels: Vec<Text> = y_ticks
             .iter()
-            .zip(self.tick_labels())
+            .zip(self.tick_labels.iter().cloned())
             .map(|(&ty, lbl)| {
                 let top = (ty - TEXT_SIZE * 0.5).clamp(0.0, (height - TEXT_SIZE).max(0.0));
                 Text::new(lbl, point(left - TEXT_GAP * 2.0, top), y_color).align(TextAlign::Right)

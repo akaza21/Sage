@@ -76,6 +76,7 @@ impl ChatArchiveStore for Database {
                     archive_foreign_chat(transaction, project, &chat.chat_id)?;
                 }
             }
+            let _ = sage_acp_store::sync_dirty_thread_summaries_in(transaction, 64);
             Ok(chats)
         })
     }
@@ -112,6 +113,7 @@ impl ChatArchiveStore for Database {
                     link_side_thread_in(transaction, project, &chat.chat_id, main_chat)?;
                 }
             }
+            let _ = sage_acp_store::sync_dirty_thread_summaries_in(transaction, 64);
             Ok(())
         })
     }

@@ -1,31 +1,36 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use gpui::{Context, Task};
+use gpui::Context;
 use sage_acp_service::SubthreadView;
 use sage_domain::repository::FileChange;
 use sage_host_protocol::id::HostId;
+use sage_resource_monitor::{OwnerMemoryStat, OwnerRetentionClass};
 use sage_ui_model::{ChatRailStatusViewModel, TranscriptSubagent};
 
 use super::WorkbenchState;
 use crate::ui::Status;
 
 mod cross_host;
+mod detail_cache;
 mod list;
 mod names;
 mod remote;
+mod remote_cache;
 mod rename_move;
 mod row;
 mod side_thread;
 mod summarize;
 
+use detail_cache::DetailCache;
 use list::REFRESH_INTERVAL;
-pub use list::ThreadList;
+pub use list::{ReadMarksCache, ThreadList, ThreadListChange};
 pub(super) use remote::thread_rows;
-pub use row::{ChatWork, SideChat, ThreadRow};
-use summarize::summarize_thread;
+pub use remote_cache::{MAX_CACHED_REMOTE_THREAD_BYTES, RemoteThreadCache};
+pub use row::{ChatWork, SideChat, ThreadKey, ThreadRow};
 pub(super) use summarize::{latest_result_text, latest_result_text_in_page};
+use summarize::{summarize_thread_async, summarize_thread_sync};
 
 pub const MAX_THREADS_PER_CALL: usize = 128;
 const MAX_THREADS: usize = 4 * MAX_THREADS_PER_CALL;
@@ -48,6 +53,25 @@ pub struct ThreadSummary {
     pub native_subagents: Vec<TranscriptSubagent>,
 }
 
+impl ThreadSummary {
+    pub(crate) fn estimated_bytes(&self) -> usize {
+        let chats: usize = self.chat_ids.iter().map(String::capacity).sum();
+        let res = self.result.as_ref().map_or(0, |r| r.text.capacity());
+        let per_chat: usize = self
+            .chat_results
+            .values()
+            .map(|r| r.chat_id.capacity() + r.text.capacity())
+            .sum();
+        std::mem::size_of::<Self>()
+            + chats
+            + res
+            + per_chat
+            + self.changed_files.len() * std::mem::size_of::<FileChange>()
+            + self.delegated_subagents.len() * std::mem::size_of::<SubthreadView>()
+            + self.native_subagents.len() * std::mem::size_of::<TranscriptSubagent>()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadResult {
     pub chat_id: String,
@@ -59,117 +83,28 @@ pub struct ThreadResult {
 #[derive(Default)]
 pub(super) struct Threads {
     pub(super) list: ThreadList,
-    entries: HashMap<String, ThreadEntry>,
-    wanted: HashSet<String>,
-    uses: u64,
-    revision: u64,
-    load: Option<Task<()>>,
-    changed_during_load: HashSet<String>,
-    wait: Option<Task<()>>,
-}
-
-struct ThreadEntry {
-    project_id: String,
-    summary: Option<Arc<ThreadSummary>>,
-    error: Option<String>,
-    loaded_at: Option<Instant>,
-    stale: bool,
-    last_use: u64,
+    details: DetailCache,
 }
 
 impl Threads {
     pub(super) fn chat_changed(&mut self, chat_id: &str) {
         self.list.chat_changed(chat_id);
-        if self.load.is_some() {
-            self.changed_during_load.insert(chat_id.to_owned());
-        }
-        for (thread_id, entry) in &mut self.entries {
-            entry.stale |= thread_id == chat_id
-                || entry
-                    .summary
-                    .as_ref()
-                    .is_some_and(|summary| summary.chat_ids.iter().any(|id| id == chat_id));
-        }
+        self.details.mark_chat_stale(chat_id);
     }
 
     pub(super) fn all_changed(&mut self) {
         self.list.all_changed();
-        for entry in self.entries.values_mut() {
-            entry.stale = true;
-        }
+        self.details.mark_all_stale();
     }
 
     pub(super) fn host_changed(&mut self, host_id: HostId) {
         self.list.host_changed(host_id);
-        for entry in self.entries.values_mut() {
-            entry.stale = true;
-        }
+        self.details.mark_host_stale(host_id);
     }
 
-    fn want<'a>(&mut self, threads: impl IntoIterator<Item = (&'a str, &'a str)>) {
-        for (project_id, thread_id) in threads.into_iter().take(MAX_THREADS_PER_CALL) {
-            self.uses += 1;
-            let entry = self
-                .entries
-                .entry(thread_id.to_owned())
-                .or_insert_with(|| ThreadEntry {
-                    project_id: project_id.to_owned(),
-                    summary: None,
-                    error: None,
-                    loaded_at: None,
-                    stale: true,
-                    last_use: 0,
-                });
-            entry.last_use = self.uses;
-            if entry.project_id != project_id {
-                project_id.clone_into(&mut entry.project_id);
-                entry.stale = true;
-            }
-            if entry.stale {
-                self.wanted.insert(thread_id.to_owned());
-            }
-        }
-        if self.entries.len() > MAX_THREADS {
-            let mut uses: Vec<u64> = self.entries.values().map(|entry| entry.last_use).collect();
-            uses.sort_unstable_by(|a, b| b.cmp(a));
-            let oldest_kept = uses[MAX_THREADS - 1];
-            self.entries
-                .retain(|_, entry| entry.last_use >= oldest_kept);
-            self.wanted.retain(|id| self.entries.contains_key(id));
-        }
-    }
-
-    fn next_wanted(&self) -> Option<String> {
-        self.wanted
-            .iter()
-            .filter_map(|thread_id| self.entries.get_key_value(thread_id))
-            .min_by_key(|(_, entry)| (entry.loaded_at, entry.last_use))
-            .map(|(thread_id, _)| thread_id.clone())
-    }
-
-    fn apply(&mut self, thread_id: &str, loaded: Result<Option<ThreadSummary>, String>) -> bool {
-        self.load = None;
-        let changed_chats = std::mem::take(&mut self.changed_during_load);
-        let Some(entry) = self.entries.get_mut(thread_id) else {
-            return false;
-        };
-        if let Ok(Some(summary)) = &loaded
-            && summary.chat_ids.iter().any(|id| changed_chats.contains(id))
-        {
-            entry.stale = true;
-            self.wanted.insert(thread_id.to_owned());
-        }
-        let (summary, error) = match loaded {
-            Ok(summary) => (summary.map(Arc::new), None),
-            Err(error) => {
-                entry.stale = true;
-                (entry.summary.clone(), Some(error))
-            }
-        };
-        let changed = entry.summary != summary || entry.error != error;
-        (entry.summary, entry.error) = (summary, error);
-        self.revision += u64::from(changed);
-        changed
+    pub(super) fn forget_host(&mut self, host_id: HostId) {
+        self.list.forget_host(host_id);
+        self.details.forget_host(host_id);
     }
 }
 
@@ -191,28 +126,181 @@ impl WorkbenchState {
         threads: impl IntoIterator<Item = (&'a str, &'a str)>,
         cx: &mut Context<Self>,
     ) {
-        self.async_refresh.threads.want(threads);
+        let active = self.hosts.active_host_id;
+        let scoped: Vec<(HostId, String, String)> = threads
+            .into_iter()
+            .map(|(project_id, thread_id)| {
+                let host_id = self
+                    .async_refresh
+                    .threads
+                    .list
+                    .row_of_chat(thread_id)
+                    .map_or(active, |r| r.host_id_for_chat(thread_id));
+                (host_id, project_id.to_owned(), thread_id.to_owned())
+            })
+            .collect();
+        self.async_refresh
+            .threads
+            .details
+            .want(scoped.iter().map(|(h, p, t)| (*h, p.as_str(), t.as_str())));
         self.load_wanted_threads(cx);
     }
 
+    pub fn ensure_threads_on_host<'a>(
+        &mut self,
+        threads: impl IntoIterator<Item = (HostId, &'a str, &'a str)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.async_refresh.threads.details.want(threads);
+        self.load_wanted_threads(cx);
+    }
+
+    /// Loads outcome details + subthreads strictly on demand for the active peeked/selected
+    /// thread with generation cancellation so rapid jumps discard stale replies (`#1397`).
+    pub fn request_thread_detail(
+        &mut self,
+        host_id: HostId,
+        project_id: &str,
+        thread_id: &str,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let key = ThreadKey::new(host_id, thread_id);
+        let fallback_rail = self
+            .async_refresh
+            .threads
+            .list
+            .row_by_key(&key)
+            .and_then(|row| row.rail);
+        let (generation, needs_fetch) = self
+            .async_refresh
+            .threads
+            .details
+            .begin_active_detail(key.clone(), project_id);
+        if !needs_fetch {
+            return generation;
+        }
+        let project_id = project_id.to_owned();
+        let runtime = self.runtime.clone();
+        self.async_refresh.threads.details.detail_load = Some(cx.spawn(async move |this, cx| {
+            let summary = if host_id.is_local() {
+                let (rt, pid, tid) = (runtime.clone(), project_id.clone(), key.thread_id.clone());
+                cx.background_executor()
+                    .spawn(async move {
+                        summarize_thread_sync(&rt, host_id, &pid, &tid, fallback_rail)
+                    })
+                    .await
+            } else {
+                summarize_thread_async(
+                    &runtime,
+                    host_id,
+                    &project_id,
+                    &key.thread_id,
+                    fallback_rail,
+                )
+                .await
+            };
+            let _ = this.update(cx, |state, cx| {
+                if state
+                    .async_refresh
+                    .threads
+                    .details
+                    .apply_active_detail(&key, generation, summary)
+                {
+                    state.forget_started_sends();
+                    cx.notify();
+                }
+            });
+        }));
+        generation
+    }
+
+    pub fn cancel_thread_detail_load(&mut self) -> u64 {
+        self.async_refresh.threads.details.cancel_active_detail()
+    }
+
+    pub fn thread_detail_generation(&self) -> u64 {
+        self.async_refresh.threads.details.detail_generation
+    }
+
+    pub fn thread_detail_fetch_count(&self) -> u64 {
+        self.async_refresh.threads.details.detail_fetch_count
+    }
+
     pub fn threads_revision(&self) -> u64 {
-        self.async_refresh.threads.revision
+        self.async_refresh.threads.details.revision
+    }
+
+    pub fn thread_summary_on_host(
+        &self,
+        host_id: HostId,
+        thread_id: &str,
+    ) -> Option<&Arc<ThreadSummary>> {
+        let key = ThreadKey::new(host_id, thread_id);
+        self.async_refresh
+            .threads
+            .details
+            .entries
+            .get(&key)?
+            .summary
+            .as_ref()
+    }
+
+    pub fn thread_load_error_on_host(&self, host_id: HostId, thread_id: &str) -> Option<&str> {
+        let key = ThreadKey::new(host_id, thread_id);
+        self.async_refresh
+            .threads
+            .details
+            .entries
+            .get(&key)?
+            .error
+            .as_deref()
     }
 
     pub fn thread_summary(&self, thread_id: &str) -> Option<&Arc<ThreadSummary>> {
-        let entry = self.async_refresh.threads.entries.get(thread_id)?;
-        entry.summary.as_ref()
+        let host_id = self.host_id_for_thread(thread_id);
+        self.thread_summary_on_host(host_id, thread_id).or_else(|| {
+            self.async_refresh
+                .threads
+                .details
+                .entries
+                .iter()
+                .find_map(|(k, e)| (k.thread_id == thread_id).then_some(e.summary.as_ref())?)
+        })
     }
 
     pub fn thread_load_error(&self, thread_id: &str) -> Option<&str> {
-        let entry = self.async_refresh.threads.entries.get(thread_id)?;
-        entry.error.as_deref()
+        let host_id = self.host_id_for_thread(thread_id);
+        self.thread_load_error_on_host(host_id, thread_id)
+            .or_else(|| {
+                self.async_refresh
+                    .threads
+                    .details
+                    .entries
+                    .iter()
+                    .find_map(|(k, e)| (k.thread_id == thread_id).then_some(e.error.as_deref())?)
+            })
     }
 
     pub fn thread_status(&self, thread_id: &str) -> Option<Status> {
         let summary = self.thread_summary(thread_id)?;
         let host_id = self.host_id_for_thread(thread_id);
         self.status_of_thread_on_host(host_id, thread_id, &summary.chat_ids, summary.rail)
+    }
+
+    pub fn threads_owner_memory_stat(&self) -> OwnerMemoryStat {
+        let threads = &self.async_refresh.threads;
+        let list_bytes = threads.list.estimated_bytes();
+        let detail_bytes = threads.details.estimated_bytes();
+        OwnerMemoryStat {
+            owner_key: "surface.threads".into(),
+            class: OwnerRetentionClass::IntentionalWarmCache,
+            live_bytes: (list_bytes + detail_bytes) as u64,
+            live_count: threads.list.rows().len() + threads.details.entries.len(),
+            cap_bytes: None,
+            cap_count: Some(MAX_THREADS),
+            active_jobs: threads.list.active_job_count() + threads.details.active_job_count(),
+            active_subscriptions: 0,
+        }
     }
 
     pub fn words_without_status(&self, row: &ThreadRow) -> &'static str {
@@ -281,19 +369,15 @@ impl WorkbenchState {
     }
 
     fn load_wanted_threads(&mut self, cx: &mut Context<Self>) {
-        let active_host_id = self.hosts.active_host_id;
         let threads = &mut self.async_refresh.threads;
-        if threads.load.is_some() {
+        if threads.details.load.is_some() {
             return;
         }
-        let Some(thread_id) = threads.next_wanted() else {
+        let Some(key) = threads.details.next_wanted() else {
             return;
         };
-        let host_id = threads
-            .list
-            .row_of_chat(&thread_id)
-            .map_or(active_host_id, |r| r.host_id_for_chat(&thread_id));
-        let Some(entry) = threads.entries.get_mut(&thread_id) else {
+        let fallback_rail = threads.list.row_by_key(&key).and_then(|row| row.rail);
+        let Some(entry) = threads.details.entries.get_mut(&key) else {
             return;
         };
         let now = cx.background_executor().now();
@@ -301,7 +385,7 @@ impl WorkbenchState {
             REFRESH_INTERVAL.saturating_sub(now.saturating_duration_since(at))
         });
         if !wait.is_zero() {
-            threads.wait = Some(cx.spawn(async move |this, cx| {
+            threads.details.wait = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(wait).await;
                 let _ = this.update(cx, |state, cx| state.load_wanted_threads(cx));
             }));
@@ -309,20 +393,36 @@ impl WorkbenchState {
         }
         entry.stale = false;
         entry.loaded_at = Some(now);
-        threads.wanted.remove(&thread_id);
+        threads.details.wanted.remove(&key);
+        threads.details.detail_fetch_count += 1;
         let project_id = entry.project_id.clone();
         let runtime = self.runtime.clone();
-        threads.load = Some(cx.spawn(async move |this, cx| {
-            let (thread_id, summary) = cx
-                .background_executor()
-                .spawn(async move {
-                    let summary = summarize_thread(&runtime, host_id, &project_id, &thread_id);
-                    (thread_id, summary)
-                })
-                .await;
+        threads.details.load = Some(cx.spawn(async move |this, cx| {
+            let summary = if key.host_id.is_local() {
+                let (rt, pid, tid) = (runtime.clone(), project_id.clone(), key.thread_id.clone());
+                let host = key.host_id;
+                cx.background_executor()
+                    .spawn(
+                        async move { summarize_thread_sync(&rt, host, &pid, &tid, fallback_rail) },
+                    )
+                    .await
+            } else {
+                summarize_thread_async(
+                    &runtime,
+                    key.host_id,
+                    &project_id,
+                    &key.thread_id,
+                    fallback_rail,
+                )
+                .await
+            };
             let _ = this.update(cx, |state, cx| {
-                let threads = &mut state.async_refresh.threads;
-                if threads.apply(&thread_id, summary) {
+                if state
+                    .async_refresh
+                    .threads
+                    .details
+                    .apply_background(&key, summary)
+                {
                     state.forget_started_sends();
                     cx.notify();
                 }

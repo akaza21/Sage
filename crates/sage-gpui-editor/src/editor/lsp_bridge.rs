@@ -13,6 +13,8 @@ mod squiggles;
 pub(in crate::editor) mod status_menu;
 #[path = "lsp_bridge/stream.rs"]
 mod stream;
+#[path = "lsp_bridge/stream_lifecycle.rs"]
+mod stream_lifecycle;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};

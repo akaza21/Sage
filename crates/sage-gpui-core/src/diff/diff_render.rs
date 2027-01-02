@@ -7,7 +7,6 @@ use gpui::{
     prelude::*, px,
 };
 use gpui_component::{h_flex, v_flex};
-use sage_domain::editor::FileDiff;
 
 use crate::theme::SagePalette;
 
@@ -15,7 +14,8 @@ use super::comment_box::{comment_gutter_btn, render_inline_comment_box};
 use super::diff_model::{
     DiffLineKind, MAX_DIFF_RENDER_LINE_CHARS, PreparedDiffRow, PreparedSplitCell,
 };
-pub use super::diff_shared::render_diff_notice;
+use super::diff_patch::PreparedPatch;
+pub use super::diff_shared::render_patch_notice;
 use super::diff_shared::{
     CHANGE_BUTTONS_GROUP, CHANGE_BUTTONS_SPACE_PX, TRUNCATED_LINE_SUFFIX, change_sign,
     copy_line_chip, line_num, render_change_mark, render_fold_row, render_prepared_spans,
@@ -25,7 +25,7 @@ use super::diff_surface::{DiffHost, DiffSurface};
 use super::diff_syntax::DiffSyntax;
 
 pub const MONO_CHAR_WIDTH: f32 = 0.617;
-pub(crate) const DEFAULT_DIFF_LINE_HEIGHT_PX: f32 = 20.0;
+pub const DEFAULT_DIFF_LINE_HEIGHT_PX: f32 = 20.0;
 
 /// Host-specific chrome around the shared virtual diff list.
 pub struct DiffListChrome {
@@ -35,56 +35,43 @@ pub struct DiffListChrome {
     pub bottom_pad: f32,
 }
 
-/// Shared diff body: a skeleton until the first load lands, notices for load errors, binary
-/// files, and empty diffs, else the virtual row list.
-pub fn render_diff_body<V: DiffHost>(
-    host: &V,
-    ent: Entity<V>,
-    diff: Option<&Result<FileDiff, String>>,
-    empty_msg: &'static str,
-    chrome: DiffListChrome,
-    palette: SagePalette,
-    mono: SharedString,
-) -> AnyElement {
-    render_diff_body_with_line_height(
-        host,
-        ent,
-        diff,
-        empty_msg,
-        chrome,
-        DEFAULT_DIFF_LINE_HEIGHT_PX,
-        palette,
-        mono,
-    )
-}
-
 #[expect(
     clippy::too_many_arguments,
-    reason = "Shared diff body renderer with explicit line height"
+    reason = "Shared diff body renderer accepting immutable Arc<PreparedPatch>"
 )]
-pub fn render_diff_body_with_line_height<V: DiffHost>(
+pub fn render_patch_body_with_line_height<V: DiffHost>(
     host: &V,
     ent: Entity<V>,
-    diff: Option<&Result<FileDiff, String>>,
+    patch: Option<&Result<std::sync::Arc<PreparedPatch>, String>>,
     empty_msg: &'static str,
     chrome: DiffListChrome,
     line_height_px: f32,
     palette: SagePalette,
     mono: SharedString,
 ) -> AnyElement {
-    render_diff_notice(host, &ent, diff, empty_msg, palette).unwrap_or_else(|| {
-        let code_px = chrome.code_px;
-        render_diff_list(host.diff_surface(), chrome, move |ix, _, cx| {
-            render_diff_row_with_line_height(
-                ent.read(cx),
-                &ent,
-                ix,
-                code_px,
-                line_height_px,
-                palette,
-                &mono,
-            )
-        })
+    render_patch_notice(host, &ent, patch, empty_msg, palette)
+        .unwrap_or_else(|| render_diff_body_rows(host, ent, chrome, line_height_px, palette, mono))
+}
+
+fn render_diff_body_rows<V: DiffHost>(
+    host: &V,
+    ent: Entity<V>,
+    chrome: DiffListChrome,
+    line_height_px: f32,
+    palette: SagePalette,
+    mono: SharedString,
+) -> AnyElement {
+    let code_px = chrome.code_px;
+    render_diff_list(host.diff_surface(), chrome, move |ix, _, cx| {
+        render_diff_row_with_line_height(
+            ent.read(cx),
+            &ent,
+            ix,
+            code_px,
+            line_height_px,
+            palette,
+            &mono,
+        )
     })
 }
 

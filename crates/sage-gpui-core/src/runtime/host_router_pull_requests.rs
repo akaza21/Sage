@@ -274,6 +274,33 @@ impl BackendRuntime {
         self.ask_for_pull_requests(host_id, [PullRequestAction::AskForBranch]);
     }
 
+    /// Requests PR body previews strictly on detail demand (Surface Peek, `#1434`).
+    pub fn ensure_pull_request_body_previews(&self, host_id: HostId, urls: &[String]) {
+        if urls.is_empty() {
+            return;
+        }
+        match host_id {
+            HostId::Local => self
+                .inner
+                .engine
+                .repo_state()
+                .ensure_pull_request_body_previews_for_urls(urls),
+            HostId::Remote(iid) => {
+                let supports = self
+                    .remote_host_capabilities(iid)
+                    .is_some_and(|c| c.pull_request_body_preview);
+                if supports {
+                    self.ask_for_pull_requests(
+                        host_id,
+                        [PullRequestAction::LoadBodyPreview {
+                            urls: urls.to_vec(),
+                        }],
+                    );
+                }
+            }
+        }
+    }
+
     async fn git_value_on_host<T: serde::de::DeserializeOwned>(
         &self,
         host_id: HostId,

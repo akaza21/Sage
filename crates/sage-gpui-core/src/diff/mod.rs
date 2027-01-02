@@ -2,6 +2,8 @@
 
 pub mod comment_box;
 pub mod diff_model;
+pub mod diff_patch;
+pub mod diff_project;
 pub mod diff_render;
 pub mod diff_runs;
 pub mod diff_shared;

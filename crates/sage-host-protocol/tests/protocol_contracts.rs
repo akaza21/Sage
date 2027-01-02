@@ -53,17 +53,17 @@ fn length_prefix_and_upload_limit_contract() {
         ping
     );
 
-    let upload = WireFrame::RpcRequest {
-        req_id: 1,
-        lane: RpcLane::Data,
-        payload: HostRequest::StagePromptAttachment {
+    let upload = WireFrame::rpc_request(
+        1,
+        RpcLane::Data,
+        HostRequest::StagePromptAttachment {
             upload_id: "up-1".into(),
             chunk_index: 0,
             total_chunks: 1,
             media_type: "image/png".into(),
             data: vec![7u8; MAX_RPC_FRAME_BYTES],
         },
-    };
+    );
     assert!(
         encode_length_prefixed(&upload)
             .expect("4 MiB upload cap")
@@ -72,10 +72,8 @@ fn length_prefix_and_upload_limit_contract() {
     );
     assert_eq!(upload.max_frame_bytes(), MAX_UPLOAD_FRAME_BYTES);
 
-    let answer = |json| WireFrame::RpcResponse {
-        req_id: 1,
-        result: Ok(HostResponse::GitOp(GitOpResponse::Value { json })),
-    };
+    let answer =
+        |json| WireFrame::rpc_response(1, Ok(HostResponse::GitOp(GitOpResponse::Value { json })));
     let row = serde_json::json!({"oid": "a", "parents": ["b"], "refs": [], "time": 1});
     let long_graph = answer(vec![row; 10_000].into());
     let sent = encode_length_prefixed(&long_graph).unwrap();
@@ -89,24 +87,24 @@ fn length_prefix_and_upload_limit_contract() {
 
     let four_mib = 4 * 1024 * 1024;
     for frame in [
-        WireFrame::RpcRequest {
-            req_id: 1,
-            lane: RpcLane::Data,
-            payload: HostRequest::WorkspaceOp(WorkspaceOpRequest::UndoReplace {
+        WireFrame::rpc_request(
+            1,
+            RpcLane::Data,
+            HostRequest::WorkspaceOp(WorkspaceOpRequest::UndoReplace {
                 project_id: "p".into(),
                 file: serde_json::json!({ "before": "\"text\"\n".repeat(four_mib / 7) }),
             }),
-        },
-        WireFrame::RpcResponse {
-            req_id: 1,
-            result: Ok(HostResponse::SessionOp(SessionOpResponse::SentTurn {
+        ),
+        WireFrame::rpc_response(
+            1,
+            Ok(HostResponse::SessionOp(SessionOpResponse::SentTurn {
                 access_mode: None,
                 pictures: vec![WireRewoundPicture {
                     media_type: "image/png".into(),
                     bytes: vec![7; four_mib],
                 }],
             })),
-        },
+        ),
     ] {
         encode_length_prefixed(&frame).expect("4 MiB of text or picture fits");
     }

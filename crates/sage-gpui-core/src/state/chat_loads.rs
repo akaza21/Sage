@@ -254,6 +254,11 @@ impl WorkbenchState {
         from_projection: bool,
         cx: &mut Context<Self>,
     ) {
+        let host_id = self.active_host_id();
+        let trace_guard =
+            super::async_refresh::overview_artifacts::PendingPerfAction::begin_chat_switch(host_id);
+        let trace_action_id = trace_guard.action_id();
+
         let slot = self
             .async_refresh
             .chat_page_load_gen
@@ -266,7 +271,7 @@ impl WorkbenchState {
         }
         let shows_send =
             self.pending_sends.contains_key(chat_id) && !self.runtime.is_send_in_flight(chat_id);
-        let (rt, host_id) = (self.runtime.clone(), self.active_host_id());
+        let rt = self.runtime.clone();
         let prev = host_id.is_local().then(|| {
             self.chat_pages
                 .get(chat_id)
@@ -289,6 +294,7 @@ impl WorkbenchState {
             rt.chat_page_load_delay(),
         );
         cx.spawn(async move |this, cx| {
+            let mut trace_guard = trace_guard;
             if let Some(wait) = delay {
                 cx.background_executor().timer(wait).await;
             }
@@ -296,26 +302,41 @@ impl WorkbenchState {
             let res = if host_id.is_local() {
                 cx.background_executor()
                     .spawn(async move {
-                        fetch_measured_page_with_oldest_edits(
+                        let sql_span = sage_core::perf_trace::enter_stage(
+                            trace_action_id,
+                            sage_core::perf_trace::TraceStage::SqliteRead,
+                        );
+                        let loaded = fetch_measured_page_with_oldest_edits(
                             &rt,
                             host_id,
                             &bg_pid,
                             &bg_cid,
                             prev.flatten(),
                             cached_oldest,
-                        )
+                        );
+                        let logical_bytes = trace_action_id
+                            .and_then(|_| loaded.as_ref().ok())
+                            .map_or(0, |(m, _)| measured_page_logical_bytes(m));
+                        sql_span.finish(logical_bytes, 0);
+                        loaded
                     })
                     .await
             } else {
-                rt.load_chat_page_with_cursor_on_host(host_id, &bg_pid, &bg_cid, None)
-                    .await
-                    .map(|page| {
-                        let sizes = PageSizeCache::default();
-                        (
-                            MeasuredChatPage { page, sizes },
-                            Ok((EarlierWork::default(), Vec::new())),
-                        )
-                    })
+                rt.load_chat_page_with_cursor_on_host_traced(
+                    host_id,
+                    &bg_pid,
+                    &bg_cid,
+                    None,
+                    trace_action_id,
+                )
+                .await
+                .map(|page| {
+                    let sizes = PageSizeCache::default();
+                    (
+                        MeasuredChatPage { page, sizes },
+                        Ok((EarlierWork::default(), Vec::new())),
+                    )
+                })
             };
             let _ = this.update(cx, |s, cx| {
                 if host_id.is_remote() {
@@ -326,10 +347,17 @@ impl WorkbenchState {
                         && (s.chat_pages.contains_key(&cid) || res.is_err()))
                     || !s.visible_chat_ids().iter().any(|id| id == &cid)
                 {
+                    trace_guard.finish(sage_core::perf_trace::ActionOutcome::Superseded);
                     return;
                 }
                 match res {
                     Ok((measured, in_oldest_turn)) => {
+                        let apply_span = sage_core::perf_trace::enter_stage(
+                            trace_action_id,
+                            sage_core::perf_trace::TraceStage::UiApply,
+                        );
+                        let apply_bytes =
+                            trace_action_id.map_or(0, |_| measured_page_logical_bytes(&measured));
                         match in_oldest_turn {
                             Ok(work) => {
                                 if s.keep_earlier_edits(&cid, &measured.page, work, cx) {
@@ -355,8 +383,21 @@ impl WorkbenchState {
                         if shows_send {
                             s.drain_queued_prompt_if_idle(&cid, cx);
                         }
+                        apply_span.finish(apply_bytes, 0);
+                        if let Some(aid) = trace_guard.take() {
+                            if s.async_refresh.pending_perf_frame_actions.len() < 128 {
+                                s.async_refresh.pending_perf_frame_actions.push(aid);
+                                cx.notify();
+                            } else {
+                                sage_core::perf_trace::complete_action(
+                                    Some(aid),
+                                    sage_core::perf_trace::ActionOutcome::MissingFrame,
+                                );
+                            }
+                        }
                     }
                     Err(err) => {
+                        trace_guard.finish(sage_core::perf_trace::ActionOutcome::Error);
                         s.chat_load_errors
                             .insert(cid, crate::runtime::read_error(err));
                         cx.notify();
@@ -365,5 +406,14 @@ impl WorkbenchState {
             });
         })
         .detach();
+    }
+}
+
+fn measured_page_logical_bytes(measured: &MeasuredChatPage) -> u64 {
+    let cached: u64 = measured.sizes.turn_bytes.iter().map(|&b| b as u64).sum();
+    if cached > 0 {
+        cached
+    } else {
+        sage_core::encoded_len::encoded_len(&measured.page).unwrap_or(0) as u64
     }
 }

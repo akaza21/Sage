@@ -12,6 +12,7 @@ pub use sage_gpui_core::html_thumb_cache;
 mod media;
 mod media_av;
 mod media_chrome;
+mod media_decode;
 mod media_load;
 mod media_spatial;
 
@@ -31,7 +32,7 @@ use self::media::ImageViewer;
 use self::media_av::render_media_card;
 use super::canvas::render_diagram_canvas;
 use super::export::{export_raw_bytes, sanitize_filename_stem};
-use super::viewport_pool::{release_all_viewport_rasters, viewport_raster_pool_bytes};
+use super::viewport_pool::{release_artifact_viewport_rasters, viewport_raster_pool_bytes};
 use sage_gpui_core::state::WorkbenchState;
 use sage_gpui_core::theme::SagePalette;
 use sage_gpui_core::ui::{copy_and_toast, ghost_icon_button, words};
@@ -155,7 +156,7 @@ struct ReleaseViewportRastersOnRender(AnyElement);
 impl RenderOnce for ReleaseViewportRastersOnRender {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         if viewport_raster_pool_bytes() > 0 {
-            release_all_viewport_rasters(cx);
+            release_artifact_viewport_rasters(cx);
         }
         self.0
     }

@@ -121,7 +121,9 @@ impl BackendRuntime {
         &self,
         work: impl Future<Output = AppResult<()>> + Send + 'static,
     ) -> JoinHandle<bool> {
+        let flush_guard = self.begin_quit_flush();
         self.tokio_handle().spawn(async move {
+            let _flush_guard = flush_guard;
             let done = tokio::time::timeout(LONGEST_QUIT_WAIT, work).await;
             let done = done.unwrap_or_else(|_| {
                 Err(AppError::InvalidRequest(

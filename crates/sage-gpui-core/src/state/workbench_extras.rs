@@ -62,6 +62,7 @@ impl WorkbenchState {
             Ok(updated) => {
                 let label = updated.local_device_name.clone();
                 self.device_prefs = updated;
+                self.hosts.hosts_revision = self.hosts.hosts_revision.wrapping_add(1);
                 self.push_toast(format!("This device is now called {label}"), false);
                 true
             }

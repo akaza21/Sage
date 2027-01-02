@@ -196,6 +196,7 @@ impl SearchState {
                 cx.background_executor().timer(PROGRESS_TICK).await;
             }
         }));
+        let result_control = control.clone();
         self.search_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -207,7 +208,7 @@ impl SearchState {
                 .await;
             let _ = this.update(cx, |rail, cx| {
                 let search = &mut rail.search;
-                if search.seq != req_seq {
+                if search.seq != req_seq || result_control.is_cancelled() {
                     return;
                 }
                 (search.loading, search.search_task, search.progress_task) = (false, None, None);

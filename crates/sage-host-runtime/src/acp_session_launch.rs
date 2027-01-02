@@ -1,4 +1,7 @@
-//! Cold ACP session activation, fresh session start, and chat notices.
+//! Cold ACP session activation (serialized per chat to prevent duplicate cold
+//! activations on rapid wake/reconnect `#1437`), fresh session start, and chat notices.
+
+use std::sync::Arc;
 
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{ClientIntentId, RuntimeEpoch, SageAgentSessionId};
@@ -7,6 +10,7 @@ use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_service::{AdmittedBindingRecord, BindingProjectRoot};
 use sage_acp_store::{AcpChatPage, ActivateSessionCommand, StartSessionCommand};
 use sage_core::error::AppResult;
+use sage_core::sync::lock;
 use sage_host_protocol::event::HostEvent;
 
 use crate::acp_config::{resolve_launch_effort_choice, resolve_launch_model_for_session};
@@ -15,26 +19,50 @@ use crate::acp_session::{
     ColdActivateError, ColdActivateRequest, DirectProjectRoots, FORGETS_EARLIER_MESSAGES,
     format_activation_error, invalid_request,
 };
+use crate::harness_prewarm::persisted_probe_fingerprint;
 use crate::live_config::{wanted, wanted_model};
 use crate::local_engine::LocalHostEngine;
 
+const MAX_COLD_ACTIVATION_LOCKS: usize = 64;
+
 impl LocalHostEngine {
+    fn cold_activation_mutex(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+    ) -> Arc<tokio::sync::Mutex<()>> {
+        let mut map = lock(&self.inner.cold_activations);
+        if map.len() >= MAX_COLD_ACTIVATION_LOCKS {
+            map.retain(|_, mtx| Arc::strong_count(mtx) > 1);
+        }
+        Arc::clone(
+            map.entry((project_id.to_owned(), chat_id.to_owned()))
+                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
+        )
+    }
+
     pub(crate) async fn activate_cold_session<'a>(
         &'a self,
         req: ColdActivateRequest<'a>,
     ) -> Result<RuntimeOwner, ColdActivateError> {
+        let gate = self.cold_activation_mutex(req.project_id.as_str(), req.chat_id.as_str());
+        let _guard = gate.lock().await;
+        let owner = RuntimeOwner {
+            project_id: req.project_id.clone(),
+            chat_id: req.chat_id.clone(),
+            session_id: req.session_id.clone(),
+            runtime_epoch: req.runtime_epoch,
+        };
+        if self.inner.acp.session_is_live(&owner) {
+            return Ok(owner);
+        }
         let admitted = match req.admitted {
             Some(record) => record,
             None => self.resolve_binding_or_heal(req.binding).await?,
         };
         let (_, project_root) = self.admit_project_root(&admitted, req.project_id)?;
         let cmd = ActivateSessionCommand {
-            owner: RuntimeOwner {
-                project_id: req.project_id.clone(),
-                chat_id: req.chat_id.clone(),
-                session_id: req.session_id.clone(),
-                runtime_epoch: req.runtime_epoch,
-            },
+            owner,
             expected_projection_revision: req.projection_revision,
             client_intent_id: ClientIntentId::new(),
             artifact_digest: admitted.identity().binding_digest_hex.to_owned(),
@@ -61,6 +89,9 @@ impl LocalHostEngine {
         page: AcpChatPage,
         replace_head: bool,
     ) -> AppResult<(AcpChatPage, SageAgentSessionId, RuntimeEpoch)> {
+        if let Some(hid) = self.harness_of(admitted.binding_id()).map(|h| h.id) {
+            self.set_preferred_harness_id(Some(hid));
+        }
         let requested_model = wanted_model(req.model_id.as_deref())
             .and_then(|model| ModelId::new("modelId", model).ok());
         let effort_requested = wanted(req.effort.as_deref()).is_some();
@@ -80,11 +111,15 @@ impl LocalHostEngine {
                 .harness_of(admitted.binding_id())
                 .map(|harness| harness.id)
         {
-            let _ = self.settings().remember_harness_models(
-                &hid,
-                &models,
-                sage_core::time::now_millis(),
-            );
+            let now = sage_core::time::now_millis();
+            if let Some(fp) = self.inner.harnesses.probe_fingerprint(&hid) {
+                let fp_key = persisted_probe_fingerprint(&fp);
+                let _ = self
+                    .settings()
+                    .remember_harness_models_with_fingerprint(&hid, &models, now, &fp_key);
+            } else {
+                let _ = self.settings().remember_harness_models(&hid, &models, now);
+            }
             self.emit(HostEvent::HarnessModelsReady {
                 harness_id: hid,
                 models,

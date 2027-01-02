@@ -12,6 +12,7 @@ path = "src/lib.rs"
 doctest = false
 
 [dependencies]
+base64.workspace = true
 gpui.workspace = true
 gpui-component.workspace = true
 gpui-kit-assets.workspace = true
@@ -26,6 +27,7 @@ sage-gpui-core.workspace = true
 sage-gpui-diagrams.workspace = true
 sage-host-protocol.workspace = true
 sage-repo-state.workspace = true
+sage-resource-monitor.workspace = true
 sage-ui-model.workspace = true
 sage-workbench-store.workspace = true
 serde_json.workspace = true

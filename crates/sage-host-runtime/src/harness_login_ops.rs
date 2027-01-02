@@ -128,13 +128,21 @@ impl LocalHostEngine {
         self.inner.logins.end(login_id);
     }
 
-    pub(crate) fn harness_signed_in(&self, harness_id: &str) {
+    pub fn harness_signed_in(&self, harness_id: &str) {
         let harnesses = &self.inner.harnesses;
         if let Some(record) = harnesses.binding_registry().for_harness(harness_id) {
             record.clear_recorded_sign_in();
         }
+        harnesses.binding_registry().note_auth_changed(harness_id);
         harnesses.invalidate_probe_caches();
-        self.spawn_prewarm_available_harnesses();
+        let _ = self
+            .settings()
+            .invalidate_harness_model_fingerprint(harness_id);
+        self.inner
+            .acp
+            .invalidate_quota_probe_cache(Some(harness_id));
+        self.set_preferred_harness_id(Some(harness_id.to_owned()));
+        self.spawn_prewarm_after_sign_in(harness_id.to_owned());
         self.spawn_quota_probe_with_trigger(QuotaProbeTrigger::OnDemand {
             harness_id: harness_id.to_owned(),
         });

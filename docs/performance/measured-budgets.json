@@ -58,5 +58,79 @@
       "commitsPerKeystroke": 1,
       "commitsPerStreamingUpdate": 1
     }
+  },
+  "nativeGpuiActions": {
+    "schemaVersion": 1,
+    "trackingIssue": 1383,
+    "source": "crates/sage-core/src/perf_trace",
+    "status": "pending_release_run",
+    "budgets": {
+      "disabledMedianOverheadMaxPercent": 2.0,
+      "localChatSwitchP95Ms": 100,
+      "remoteChatSwitchP95Ms": 250,
+      "composerInputToPresentP95Ms": 50
+    },
+    "measured": {
+      "localChatSwitch100": {
+        "status": "pending_release_run",
+        "sampleSize": 0,
+        "p50Ms": null,
+        "p95Ms": null,
+        "firstFrameP95Ms": null
+      },
+      "remoteV3ChatSwitch100": {
+        "status": "pending_release_run",
+        "sampleSize": 0,
+        "p50Ms": null,
+        "p95Ms": null,
+        "firstFrameP95Ms": null
+      },
+      "disabledOverheadPercent": null,
+      "enabledOverheadPercent": null
+    }
+  },
+  "wireRouteBenchmarks": {
+    "schemaVersion": 1,
+    "trackingIssue": 1384,
+    "auditBaseline": {
+      "bootstrap500FullBytes": 103373,
+      "bootstrap500UnchangedBytes": 132,
+      "bootstrap500WarmDaemonCpuMs": 453.0,
+      "hostStatusWarmDaemonCpuMs": 12.56,
+      "pingDaemonCpuMs": 0.1,
+      "overview128ArtifactsBaselineCalls": 129,
+      "overview128ArtifactsBaselineBytes": 8554224
+    },
+    "budgets": {
+      "bootstrap500UnchangedMaxBytes": 1024,
+      "maxRedundantBootstrapCalls": 0,
+      "controlQueueWaitUnderLoadP95Ms": 50
+    },
+    "routes": {
+      "localIpc": { "status": "pending_release_run" },
+      "stdioProxy": { "status": "pending_release_run" },
+      "loopbackWss": { "status": "pending_release_run" },
+      "directSsh": { "status": "untested" },
+      "tailscaleSsh": { "status": "untested" },
+      "tailscaleServeWss": { "status": "untested" }
+    }
+  },
+  "soakMemoryChurn": {
+    "schemaVersion": 1,
+    "trackingIssue": 1385,
+    "status": "pending_release_run",
+    "budgets": {
+      "cycles": 30,
+      "independentRuns": 3,
+      "baselineCycle": 10,
+      "comparisonCycle": 30,
+      "maxSettledLiveByteGrowthPercent": 5.0,
+      "maxLeakedHandlesDelta": 0,
+      "maxLeakedJobs": 0,
+      "maxLeakedSubscriptions": 0
+    },
+    "measured": {
+      "runs": []
+    }
   }
 }

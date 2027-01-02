@@ -538,3 +538,32 @@ fn h3_unified_minimum_version_floors_and_below_floor_catalog_surface() {
             .is_some_and(|c| c.contains("@openai/codex"))
     );
 }
+
+#[test]
+fn catalog_revision_and_probe_fingerprint_track_discovery_and_overrides() {
+    let (_, cat) = new_catalog();
+    let rev0 = cat.revision();
+    let dir = TestTempDir::new("sage-cat-rev");
+    let bin = dir.join("codex");
+    write_file(&bin, b"codex");
+
+    discover(&cat, vec![item("codex", bin.clone(), Some("0.170.0"))]);
+    let rev1 = cat.revision();
+    assert!(rev1 > rev0);
+    let fp1 = cat.probe_fingerprint("codex").unwrap();
+    assert_eq!(fp1.version.as_deref(), Some("0.170.0"));
+    assert_eq!(fp1.config_dir, None);
+
+    cat.apply_overrides([("codex".into(), "/tmp/custom-codex".into())].into());
+    let rev2 = cat.revision();
+    assert!(rev2 > rev1);
+    let fp2 = cat.probe_fingerprint("codex").unwrap();
+    assert_eq!(fp2.config_dir.as_deref(), Some("/tmp/custom-codex"));
+    assert_ne!(fp1.scope_key, fp2.scope_key);
+
+    cat.invalidate_probe_caches();
+    let rev3 = cat.revision();
+    assert!(rev3 > rev2);
+    let fp3 = cat.probe_fingerprint("codex").unwrap();
+    assert_ne!(fp2.scope_key, fp3.scope_key);
+}

@@ -3,7 +3,7 @@ use std::{
     path::Path,
     sync::{
         Condvar, Mutex, MutexGuard,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -15,12 +15,29 @@ use sage_db::error::SqliteResultExt;
 
 pub(super) const READ_POOL_SIZE: usize = 2;
 pub(super) const READ_POOL_ACQUIRE_TIMEOUT: Duration = Duration::from_millis(50);
+pub const DEFAULT_SETTINGS_READER_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
+
+/// Summary returned by coalesced `SettingsStore` shutdown checkpointing (#1443).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SettingsShutdownReport {
+    pub readers_drained: bool,
+    pub wal_busy: bool,
+    pub wal_log_frames: i64,
+    pub wal_checkpointed_frames: i64,
+    pub journal_mode_deleted: bool,
+}
+
+#[derive(Debug)]
+struct PoolInner {
+    idle: Vec<Connection>,
+    checked_out: usize,
+    closed: bool,
+}
 
 #[derive(Debug)]
 pub(super) struct SettingsReadPool {
-    idle: Mutex<Vec<Connection>>,
-    available: Condvar,
-    closed: AtomicBool,
+    inner: Mutex<PoolInner>,
+    changed: Condvar,
 }
 
 impl SettingsReadPool {
@@ -38,20 +55,24 @@ impl SettingsReadPool {
             connections.push(reader);
         }
         Ok(Self {
-            idle: Mutex::new(connections),
-            available: Condvar::new(),
-            closed: AtomicBool::new(false),
+            inner: Mutex::new(PoolInner {
+                idle: connections,
+                checked_out: 0,
+                closed: false,
+            }),
+            changed: Condvar::new(),
         })
     }
 
     pub(super) fn acquire_within(&self, timeout: Duration) -> AppResult<Option<Connection>> {
         let deadline = Instant::now() + timeout;
-        let mut idle = lock(&self.idle);
+        let mut state = lock(&self.inner);
         loop {
-            if self.closed.load(Ordering::Acquire) {
+            if state.closed {
                 return Ok(None);
             }
-            if let Some(connection) = idle.pop() {
+            if let Some(connection) = state.idle.pop() {
+                state.checked_out = state.checked_out.saturating_add(1);
                 return Ok(Some(connection));
             }
             let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
@@ -60,11 +81,11 @@ impl SettingsReadPool {
                 ));
             };
             let (guard, result) = self
-                .available
-                .wait_timeout(idle, remaining)
+                .changed
+                .wait_timeout(state, remaining)
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            idle = guard;
-            if result.timed_out() && idle.is_empty() && !self.closed.load(Ordering::Acquire) {
+            state = guard;
+            if result.timed_out() && state.idle.is_empty() && !state.closed {
                 return Err(AppError::ResourceLimit(
                     "Settings read pool is busy; timed out waiting for a reader".into(),
                 ));
@@ -73,28 +94,46 @@ impl SettingsReadPool {
     }
 
     pub(super) fn available_count(&self) -> usize {
-        if self.closed.load(Ordering::Acquire) {
-            return 0;
-        }
-        lock(&self.idle).len()
+        let state = lock(&self.inner);
+        if state.closed { 0 } else { state.idle.len() }
+    }
+
+    pub(super) fn checked_out(&self) -> usize {
+        lock(&self.inner).checked_out
     }
 
     pub(super) fn release(&self, connection: Connection) {
-        if self.closed.load(Ordering::Acquire) {
-            return;
+        let mut state = lock(&self.inner);
+        state.checked_out = state.checked_out.saturating_sub(1);
+        if !state.closed {
+            state.idle.push(connection);
         }
-        let mut idle = lock(&self.idle);
-        if !self.closed.load(Ordering::Acquire) {
-            idle.push(connection);
-            self.available.notify_one();
-        }
+        // Drop outside if closed happens when `connection` falls out of scope below.
+        self.changed.notify_all();
     }
 
-    pub(super) fn close(&self) {
-        self.closed.store(true, Ordering::Release);
-        let mut idle = lock(&self.idle);
-        idle.clear();
-        self.available.notify_all();
+    /// Marks the pool closed, drops idle readers, and waits up to `timeout`
+    /// for all checked-out readers to be returned before WAL truncation (#1443).
+    pub(super) fn close_within(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let mut state = lock(&self.inner);
+        state.closed = true;
+        state.idle.clear();
+        self.changed.notify_all();
+        while state.checked_out > 0 {
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                return false;
+            };
+            let (guard, result) = self
+                .changed
+                .wait_timeout(state, remaining)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state = guard;
+            if result.timed_out() && state.checked_out > 0 {
+                return false;
+            }
+        }
+        true
     }
 }
 
@@ -102,6 +141,34 @@ impl SettingsReadPool {
 pub(super) struct SettingsPoolState {
     pub(super) read_pool: Option<SettingsReadPool>,
     pub(super) is_file_backed: bool,
+    pub(super) write_generation: AtomicU64,
+    pub(super) write_count: AtomicU64,
+    pub(super) chat_read_marks_generation: AtomicU64,
+    pub(super) last_shutdown: Mutex<Option<(u64, SettingsShutdownReport)>>,
+    pub(super) migrated_on_open: bool,
+}
+
+impl SettingsPoolState {
+    pub(super) fn new(
+        read_pool: Option<SettingsReadPool>,
+        is_file_backed: bool,
+        migrated_on_open: bool,
+    ) -> Self {
+        Self {
+            read_pool,
+            is_file_backed,
+            write_generation: AtomicU64::new(0),
+            write_count: AtomicU64::new(0),
+            chat_read_marks_generation: AtomicU64::new(0),
+            last_shutdown: Mutex::new(None),
+            migrated_on_open,
+        }
+    }
+
+    pub(super) fn record_write(&self) {
+        self.write_generation.fetch_add(1, Ordering::AcqRel);
+        self.write_count.fetch_add(1, Ordering::AcqRel);
+    }
 }
 
 pub(super) enum SettingsReadConnection<'a> {

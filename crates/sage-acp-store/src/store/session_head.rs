@@ -212,7 +212,7 @@ pub fn forgets_earlier_messages(
     database: &Database,
     session: &SageAgentSessionId,
 ) -> Result<bool, StoreError> {
-    Ok(database.connection().one(
+    Ok(database.read_connection().one(
         concat!(
             "SELECT EXISTS(SELECT 1 FROM agent_sessions s
                JOIN agent_sessions p ON p.project_id=s.project_id
@@ -253,7 +253,7 @@ pub fn session_chat_and_binding(
     database: &Database,
     session: &SageAgentSessionId,
 ) -> Result<Option<(String, String)>, StoreError> {
-    Ok(database.connection().maybe(
+    Ok(database.read_connection().maybe(
         "SELECT chat_id, binding_id FROM agent_sessions WHERE id=?1",
         [session.as_str()],
     )?)
@@ -273,7 +273,7 @@ pub fn current_or_last_session(
     project_id: &str,
     chat_id: &str,
 ) -> Result<Option<ChatSession>, StoreError> {
-    let connection = database.connection();
+    let connection = database.read_connection();
     let Some((session_id, binding_id, model_id, chat_is_used)) = connection.maybe(
         "SELECT s.id, s.binding_id, s.model_id,
                     EXISTS(SELECT 1 FROM turns t WHERE t.project_id=?1 AND t.chat_id=?2)

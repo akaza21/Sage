@@ -13,6 +13,7 @@ use super::snapshots::FilePairCommand;
 use super::{ItemIngressCommand, MutationDisposition, RequestStateCommand, StoreError};
 
 pub(crate) mod activity_item;
+pub(crate) mod child_coalesce;
 pub(crate) mod child_threads;
 pub(crate) mod file_pairs;
 pub(crate) mod scope;
@@ -268,11 +269,11 @@ pub(super) fn apply_adapter_inbound_batch_in(
     } else {
         None
     };
-    let user_cancelled = contains_user_cancel_terminal(&command.events)
+    let user_cancelled = terminal_reason::contains_user_cancel_terminal(&command.events)
         && scope::has_durable_user_cancel_intent(transaction, &command.owner)?;
     let mut applied = file_pairs::apply_events(transaction, &command.owner, &command.events)?;
     let turn_cursor = turns::cursor(transaction, &command.owner)?;
-    if user_cancelled && user_cancel_terminal(turn_cursor.state()) {
+    if user_cancelled && terminal_reason::user_cancel_terminal(turn_cursor.state()) {
         applied |= terminal_reason::apply(
             transaction,
             &command.owner,
@@ -281,7 +282,7 @@ pub(super) fn apply_adapter_inbound_batch_in(
                 message: None,
                 remediation: None,
                 resets_at_ms: None,
-                now_millis: now_millis(&command.events),
+                now_millis: terminal_reason::stopped_turn_now_millis(&command.events),
             },
         )?;
     }
@@ -393,31 +394,4 @@ fn apply_event(
             Ok(resolved.disposition == MutationDisposition::Applied)
         }
     }
-}
-
-fn user_cancel_terminal(state: TurnState) -> bool {
-    matches!(state, TurnState::Cancelled | TurnState::Interrupted)
-}
-
-fn ends_a_stopped_turn(state: TurnState) -> bool {
-    user_cancel_terminal(state) || state == TurnState::Completed
-}
-
-fn contains_user_cancel_terminal(events: &[AdapterInboundEvent]) -> bool {
-    events.iter().any(|event| {
-        matches!(event, AdapterInboundEvent::Turn { state, .. } if ends_a_stopped_turn(*state))
-    })
-}
-
-fn now_millis(events: &[AdapterInboundEvent]) -> i64 {
-    events
-        .iter()
-        .filter_map(|event| match event {
-            AdapterInboundEvent::Turn {
-                state, now_millis, ..
-            } if ends_a_stopped_turn(*state) => Some(*now_millis),
-            _ => None,
-        })
-        .max()
-        .unwrap_or_default()
 }

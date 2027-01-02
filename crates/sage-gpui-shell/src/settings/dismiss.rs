@@ -41,7 +41,9 @@ impl SettingsView {
     fn close_open_part(&mut self, cx: &App) -> bool {
         match self.shown_section(&self.listed_sections(cx)) {
             Some(SettingsSection::Data) => {
-                !self.stale_busy && self.stale_preview_count.take().is_some()
+                !self.stale_busy
+                    && (self.stale_preview_count.take().is_some()
+                        | self.data_storage.cleanup_preview.take().is_some())
             }
             Some(SettingsSection::Browser) => {
                 self.editing_pinned_app_id.take().is_some()

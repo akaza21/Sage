@@ -45,6 +45,7 @@ pub struct DelegationHandle {
     pub(super) tx: mpsc::Sender<SupervisorCommand>,
     pub(super) database: Database,
     pub(super) resync: Arc<AtomicBool>,
+    pub(super) shutting_down: Arc<AtomicBool>,
     pub(super) shutdown: Arc<Notify>,
     pub(super) waiters: Arc<Mutex<HashMap<String, Arc<Notify>>>>,
     pub(super) stalled: Arc<Mutex<HashSet<String>>>,
@@ -298,7 +299,12 @@ impl DelegationHandle {
         let _ = self.ask(DelegationSupervisor::resync_if_asked).await;
     }
 
+    pub fn is_shutting_down(&self) -> bool {
+        self.shutting_down.load(Ordering::Acquire)
+    }
+
     pub fn shutdown(&self) {
+        self.shutting_down.store(true, Ordering::Release);
         self.shutdown.notify_waiters();
         let _ = self
             .tx

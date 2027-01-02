@@ -1,34 +1,25 @@
-//! The pictures an answer names. Only files of the project are read, never the web.
+//! The pictures an answer names, bounded under `UnifiedImageBudget` across split panes (`#1391`).
+//! Only files of the project are read, never the web.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui::{
-    App, AppContext as _, BorrowAppContext as _, Entity, Global, Image, ImageSource, SharedString,
-};
+use gpui::{App, AppContext as _, Entity, Image, ImageSource, SharedString};
 use sage_domain::resource::ResourceRef;
+use sage_host_protocol::id::HostId;
 
-use super::image_cache::decode_workspace_image;
+use super::image_budget::{
+    ImageCacheKey, ImageOwner, MAX_UNIFIED_IMAGE_DECODED_BYTES, UnifiedImageBudget,
+    drop_budget_images,
+};
+use super::image_cache::decode_workspace_thumbnail_for_host;
 use super::md_links::{MarkdownLinkTarget, resolve_cached_link};
+use super::selectable_md::{ChatScopeSlot, SelectionScope};
+use crate::agent::{ChatSlot, resolve_slot_chat_id};
 use sage_gpui_core::state::WorkbenchState;
-
-const MAX_PICTURES: usize = 64;
-const MAX_KEPT_BYTES: usize = 128 * 1024 * 1024;
-
-type PictureKey = (SharedString, ResourceRef);
-
-/// The pictures of the open chat. One that can't be shown stays as `None`, so it is tried once.
-#[derive(Default)]
-struct AnswerPictures {
-    chat_id: Option<String>,
-    kept: HashMap<PictureKey, Option<Arc<Image>>>,
-}
-
-impl Global for AnswerPictures {}
 
 pub(super) fn answer_picture(
     url: SharedString,
-    item_id: SharedString,
+    scope: SelectionScope,
     state: Entity<WorkbenchState>,
 ) -> ImageSource {
     ImageSource::Custom(Arc::new(move |window, cx| {
@@ -42,58 +33,99 @@ pub(super) fn answer_picture(
             root_id,
             relative_path: rel_path,
         };
-        let picture = kept_picture((item_id.clone(), file), &state, cx)?;
+        let picture = kept_picture(scope, file, &state, cx)?;
         picture.use_render_image(window, cx).map(Ok)
     }))
 }
 
+fn chat_id_for_scope(state: &WorkbenchState, scope: SelectionScope) -> Option<String> {
+    match scope {
+        SelectionScope::ChatPane(ChatScopeSlot::Primary) => {
+            resolve_slot_chat_id(state, ChatSlot::Primary)
+        }
+        SelectionScope::ChatPane(ChatScopeSlot::Secondary) => {
+            resolve_slot_chat_id(state, ChatSlot::Secondary)
+        }
+        SelectionScope::ChatPane(ChatScopeSlot::Editor) => {
+            resolve_slot_chat_id(state, ChatSlot::Editor)
+        }
+        _ => state.active_chat_id.clone(),
+    }
+}
+
 fn kept_picture(
-    key: PictureKey,
+    scope: SelectionScope,
+    file: ResourceRef,
     state: &Entity<WorkbenchState>,
     cx: &mut App,
 ) -> Option<Arc<Image>> {
-    let chat_id = state.read(cx).active_chat_id.clone();
-    let pictures = cx.default_global::<AnswerPictures>();
-    if pictures.chat_id != chat_id {
-        let left = std::mem::take(&mut pictures.kept);
-        pictures.chat_id = chat_id;
-        for picture in left.into_values().flatten() {
-            picture.remove_asset(cx);
-        }
+    let (host, project_id, chat_id, disk_version) = {
+        let opened = state.read(cx);
+        let project_id = opened.active_project.as_ref()?.id.clone();
+        let chat_id = chat_id_for_scope(opened, scope)?;
+        let host = opened.active_host_id();
+        let ver = opened.runtime.image_disk_version_for_host(
+            host,
+            &project_id,
+            &file,
+            opened.git_revision,
+            opened.editor_save_revision,
+        );
+        (host, project_id, chat_id, ver)
+    };
+    let owner = ImageOwner { scope, chat_id };
+    let key = ImageCacheKey::for_workspace(host, project_id.clone(), file.clone(), disk_version);
+    let budget = cx.default_global::<UnifiedImageBudget>();
+    if let Some(picture) = budget.lookup(&key, &owner) {
+        return picture;
     }
-    let kept = &mut cx.default_global::<AnswerPictures>().kept;
-    if let Some(picture) = kept.get(&key) {
-        return picture.clone();
-    }
-    if kept.len() < MAX_PICTURES {
-        kept.insert(key.clone(), None);
-        read_picture(key, state, cx);
+    if budget.mark_pending(key.clone(), owner.clone()) {
+        read_picture(host, project_id, file, key, owner, state, cx);
     }
     None
 }
 
-fn read_picture(key: PictureKey, state: &Entity<WorkbenchState>, cx: &mut App) {
-    let opened = state.read(cx);
-    let Some(project_id) = opened.active_project.as_ref().map(|it| it.id.clone()) else {
-        return;
-    };
-    let (runtime, file) = (opened.runtime.clone(), key.1.clone());
-    let read =
-        cx.background_spawn(async move { decode_workspace_image(&runtime, &project_id, &file) });
+fn read_picture(
+    host: HostId,
+    project_id: String,
+    file: ResourceRef,
+    key: ImageCacheKey,
+    owner: ImageOwner,
+    state: &Entity<WorkbenchState>,
+    cx: &mut App,
+) {
+    let runtime = state.read(cx).runtime.clone();
+    let read = cx.background_spawn(async move {
+        decode_workspace_thumbnail_for_host(&runtime, host, &project_id, &file)
+    });
     let state = state.downgrade();
     cx.spawn(async move |cx| {
-        let Some(picture) = read.await else { return };
-        let _ = state.update(cx, |_, cx| {
-            cx.update_default_global(|pictures: &mut AnswerPictures, _| {
-                let bytes = |picture: &Arc<Image>| picture.bytes().len();
-                let kept: usize = pictures.kept.values().flatten().map(bytes).sum();
-                if kept + bytes(&picture) <= MAX_KEPT_BYTES
-                    && let Some(slot) = pictures.kept.get_mut(&key)
-                {
-                    *slot = Some(picture);
-                }
+        let (image, stat_ver) = read.await;
+        cx.update(|cx| {
+            let still_active = state.upgrade().is_some_and(|st| {
+                chat_id_for_scope(st.read(cx), owner.scope).as_deref()
+                    == Some(owner.chat_id.as_str())
             });
-            cx.notify();
+            if !still_active {
+                let mut dropped = Vec::new();
+                if let Some(old) = cx
+                    .default_global::<UnifiedImageBudget>()
+                    .cancel_pending_job(&key, &owner)
+                {
+                    dropped.push(old);
+                }
+                dropped.extend(image);
+                drop_budget_images(dropped, cx);
+                return;
+            }
+            let final_key = key.with_disk_version(stat_ver);
+            let dropped = {
+                let budget = cx.default_global::<UnifiedImageBudget>();
+                budget.finish_job();
+                budget.insert_decoded(final_key, owner, image, MAX_UNIFIED_IMAGE_DECODED_BYTES)
+            };
+            drop_budget_images(dropped, cx);
+            let _ = state.update(cx, |_, cx| cx.notify());
         });
     })
     .detach();

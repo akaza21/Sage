@@ -1,10 +1,18 @@
 pub const READER_BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(250);
 
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, Row};
 use sage_core::error::{AppError, AppResult, refuse};
-use sage_db::{database::Database, error::SqliteResultExt};
+use sage_db::{
+    chat_search_index::{CatchUpProgress, MAX_CATCHUP_BATCH_ITEMS},
+    database::Database,
+    error::SqliteResultExt,
+};
 use serde::{Deserialize, Serialize};
 
 use sage_acp_protocol::intent::NormalizedPayload;
@@ -17,6 +25,7 @@ pub(crate) const MAX_CHAT_SEARCH_RESPONSE_BYTES: usize = 64 * 1024;
 const MAX_CHAT_SEARCH_DURATION: Duration = Duration::from_millis(250);
 const MAX_SAFE_JAVASCRIPT_INTEGER: u64 = 9_007_199_254_740_991;
 
+mod catchup;
 mod fts;
 mod reader;
 
@@ -45,6 +54,7 @@ pub struct ProjectChatSearchResult {
 pub enum SearchedTexts {
     #[default]
     All,
+    Indexing,
     Failed,
     OutOfTime,
 }
@@ -93,11 +103,16 @@ impl FoundChat {
 }
 
 #[derive(Clone, Copy)]
-struct Deadline(Instant);
+struct Deadline<'a> {
+    until: Instant,
+    cancel: Option<&'a Arc<AtomicBool>>,
+}
 
-impl Deadline {
+impl Deadline<'_> {
     fn check(self) -> AppResult<()> {
-        if Instant::now() >= self.0 {
+        if self.cancel.is_some_and(|flag| flag.load(Ordering::Acquire))
+            || Instant::now() >= self.until
+        {
             return Err(Self::exceeded());
         }
         Ok(())
@@ -150,61 +165,114 @@ pub fn search_project_chats(
     database: &Database,
     request: &ProjectChatSearchRequest,
 ) -> AppResult<ProjectChatSearchResponse> {
-    let query = validate_chat_search_request(request)?;
-    reader::with_snapshot(database, MAX_CHAT_SEARCH_DURATION, |connection, started| {
-        let deadline = Deadline(started + MAX_CHAT_SEARCH_DURATION);
-        let mut searched = SearchedTexts::All;
-        let mut found = title_matches(connection, &request.project_id, &query.to_lowercase())?;
-        if !query.is_empty() {
-            let texts = fts::add_text_matches(
-                database,
-                connection,
-                &request.project_id,
-                &query,
-                &mut found,
-                deadline,
-            );
-            if let Err(error) = texts {
-                tracing::warn!(%error, "chat texts could not be searched");
-                searched = match deadline.check() {
-                    Ok(()) => SearchedTexts::Failed,
-                    Err(_) => SearchedTexts::OutOfTime,
-                };
-            }
-            found.sort_by(|left, right| {
-                (right.chat.updated_at, right.ordinal)
-                    .cmp(&(left.chat.updated_at, left.ordinal))
-                    .then_with(|| left.chat.chat_id.cmp(&right.chat.chat_id))
-            });
-        }
+    search_project_chats_cancellable(database, request, None)
+}
 
-        let mut response = ProjectChatSearchResponse {
-            project_id: request.project_id.clone(),
-            project_generation: request.project_generation,
-            transition_epoch: request.expected_transition_epoch,
-            query,
-            results: Vec::new(),
-            has_more: true,
-            searched: SearchedTexts::OutOfTime,
-            elapsed_ms: u64::MAX,
-        };
-        let mut bytes = encoded_bytes(&response)?;
-        response.has_more = false;
-        response.searched = searched;
-        for FoundChat { chat, .. } in found {
-            let more = encoded_bytes(&chat)? + usize::from(!response.results.is_empty());
-            if response.results.len() == MAX_CHAT_SEARCH_RESULTS
-                || bytes + more > MAX_CHAT_SEARCH_RESPONSE_BYTES
-            {
-                response.has_more = true;
-                continue;
+/// Searches chat titles and full-text messages with cooperative cancellation,
+/// bounded foreground tail reconciliation, and explicit `SearchedTexts::Indexing`
+/// status when background catch-up still has backlog remaining (#1427).
+pub fn search_project_chats_cancellable(
+    database: &Database,
+    request: &ProjectChatSearchRequest,
+    cancel: Option<&Arc<AtomicBool>>,
+) -> AppResult<ProjectChatSearchResponse> {
+    let query = validate_chat_search_request(request)?;
+    reader::with_snapshot(
+        database,
+        MAX_CHAT_SEARCH_DURATION,
+        cancel,
+        |connection, started| {
+            let deadline = Deadline {
+                until: started + MAX_CHAT_SEARCH_DURATION,
+                cancel,
+            };
+            let mut searched = SearchedTexts::All;
+            let mut found = title_matches(connection, &request.project_id, &query.to_lowercase())?;
+            if !query.is_empty() {
+                match fts::add_text_matches(
+                    database,
+                    connection,
+                    &request.project_id,
+                    &query,
+                    &mut found,
+                    deadline,
+                ) {
+                    Ok(status) => searched = status,
+                    Err(error) => {
+                        tracing::warn!(%error, "chat texts could not be searched");
+                        searched = match deadline.check() {
+                            Ok(()) => SearchedTexts::Failed,
+                            Err(_) => SearchedTexts::OutOfTime,
+                        };
+                    }
+                }
+                found.sort_by(|left, right| {
+                    (right.chat.updated_at, right.ordinal)
+                        .cmp(&(left.chat.updated_at, left.ordinal))
+                        .then_with(|| left.chat.chat_id.cmp(&right.chat.chat_id))
+                });
             }
-            bytes += more;
-            response.results.push(chat);
-        }
-        response.elapsed_ms = started.elapsed().as_millis().try_into().unwrap_or(u64::MAX);
-        Ok(response)
-    })
+
+            let mut response = ProjectChatSearchResponse {
+                project_id: request.project_id.clone(),
+                project_generation: request.project_generation,
+                transition_epoch: request.expected_transition_epoch,
+                query,
+                results: Vec::new(),
+                has_more: true,
+                searched: SearchedTexts::OutOfTime,
+                elapsed_ms: u64::MAX,
+            };
+            let mut bytes = encoded_bytes(&response)?;
+            response.has_more = false;
+            response.searched = searched;
+            for FoundChat { chat, .. } in found {
+                let more = encoded_bytes(&chat)? + usize::from(!response.results.is_empty());
+                if response.results.len() == MAX_CHAT_SEARCH_RESULTS
+                    || bytes + more > MAX_CHAT_SEARCH_RESPONSE_BYTES
+                {
+                    response.has_more = true;
+                    continue;
+                }
+                bytes += more;
+                response.results.push(chat);
+            }
+            response.elapsed_ms = started.elapsed().as_millis().try_into().unwrap_or(u64::MAX);
+            Ok(response)
+        },
+    )
+}
+
+/// Runs one bounded incremental FTS catch-up step for `project_id` (#1427).
+pub fn catchup_project_chat_search(
+    database: &Database,
+    project_id: &str,
+    batch_limit: usize,
+) -> AppResult<CatchUpProgress> {
+    crate::chat_rows::validate_chat_identifier("Project ID", project_id)?;
+    let limit = if batch_limit == 0 {
+        MAX_CATCHUP_BATCH_ITEMS
+    } else {
+        batch_limit
+    };
+    catchup::catchup_project_step(database, project_id, limit)
+}
+
+/// Runs bounded incremental FTS catch-up batches until `project_id` converges
+/// or `cancel` is signalled (#1427).
+pub fn catchup_project_chat_search_to_completion(
+    database: &Database,
+    project_id: &str,
+    batch_limit: usize,
+    cancel: Option<&Arc<AtomicBool>>,
+) -> AppResult<CatchUpProgress> {
+    crate::chat_rows::validate_chat_identifier("Project ID", project_id)?;
+    let limit = if batch_limit == 0 {
+        MAX_CATCHUP_BATCH_ITEMS
+    } else {
+        batch_limit
+    };
+    catchup::catchup_project_to_completion(database, project_id, limit, cancel)
 }
 
 fn title_matches(

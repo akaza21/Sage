@@ -2,10 +2,12 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Once;
 
 use gpui::{App, WindowDecorations, WindowOptions, prelude::*};
 use gpui_component::{Root, TitleBar};
 use sage_core::error::AppResult;
+use sage_core::perf_trace::{self, ActionKind, ActionOutcome, HostLocality, TraceStage};
 use sage_core::profile_dir::profile_dir_from_env;
 use sage_gpui_core::logging;
 use sage_gpui_core::platform::{TargetPlatform, titlebar_chrome};
@@ -34,6 +36,26 @@ use sage_gpui_core::updater;
 use sage_gpui_shell::shell::{WorkbenchView, load_shortcuts, register_keybindings};
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
+fn init_perf_trace_from_args_or_env() {
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--perf-trace"
+            && let Some(path) = args.next()
+        {
+            perf_trace::init_with_output_path(PathBuf::from(path));
+            return;
+        }
+        if let Some(s) = arg.to_str()
+            && let Some(path) = s.strip_prefix("--perf-trace=")
+            && !path.is_empty()
+        {
+            perf_trace::init_with_output_path(PathBuf::from(path));
+            return;
+        }
+    }
+    let _ = perf_trace::init_from_env();
+}
+
 fn resolve_profile_dir() -> AppResult<PathBuf> {
     Ok(profile_dir_from_env()?
         .or_else(default_os_sage_profile_dir)
@@ -59,6 +81,9 @@ fn main() {
     sage_acp_service::run_agents_mcp_bridge_if_requested();
     sage_acp_service::run_artifacts_mcp_bridge_if_requested();
     sage_voice::run_stdio_worker_if_requested();
+
+    init_perf_trace_from_args_or_env();
+    let startup_action = perf_trace::begin_action(ActionKind::StartupBoot, HostLocality::Local);
 
     sage_acp_core::look_for_installed_harnesses();
     // SAFETY: this runs before Sage starts any thread.
@@ -98,6 +123,7 @@ fn main() {
     let logs_dir = profile_dir.join("logs");
     logging::install_logging_and_panic_hook(&logs_dir);
 
+    let open_span = perf_trace::enter_stage(startup_action, TraceStage::HostWorker);
     let runtime = match BackendRuntime::open_in(profile_dir) {
         Ok(runtime) => runtime,
         Err(err) => {
@@ -106,11 +132,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let last_run = runtime.clone();
-    sage_core::rt::spawn_blocking(move || {
-        sage_acp_core::load_folders_beside_home();
-        last_run.finish_interrupted_saves();
-    });
+    open_span.finish(0, 0);
     if let Some(open_path) = std::env::var_os("SAGE_OPEN_PROJECT") {
         let _ = runtime.create_project(std::path::Path::new(&open_path));
     }
@@ -128,6 +150,7 @@ fn main() {
             load_shortcuts(runtime.settings(), cx);
             register_keybindings(cx);
 
+            let state_span = perf_trace::enter_stage(startup_action, TraceStage::UiApply);
             let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
             state.update(cx, |s, _| {
                 s.show_startup_editor();
@@ -145,26 +168,11 @@ fn main() {
                 (s.theme, s.dark_preset)
             };
             apply_sage_theme_preset(initial_theme, initial_preset, None, cx);
+            state_span.finish(0, 0);
 
             // Bridge live Tokio broadcast events into GPUI's foreground executor
-            // BEFORE spawning background discovery so early HarnessesUpdated events
-            // are never missed.
+            // BEFORE post-first-frame background discovery starts.
             let mut rx = runtime.subscribe_runtime_events();
-            let runtime_quit = runtime.clone();
-            cx.on_app_quit(move |cx| {
-                let rt = runtime_quit.clone();
-                let pending_update = take_pending_update_apply(cx);
-                let profile = rt.profile_dir().to_path_buf();
-                async move {
-                    rt.repo_state().shutdown_watches();
-                    rt.lsp().shutdown_all_blocking();
-                    rt.shutdown_background_workers();
-                    if let Some(staged) = pending_update {
-                        finish_pending_update_swap(&profile, staged);
-                    }
-                }
-            })
-            .detach();
             if updater::staging::read_install_receipt(runtime.profile_dir()).is_some() {
                 let rec_profile = runtime.profile_dir().to_path_buf();
                 let rec_state = state.downgrade();
@@ -192,7 +200,9 @@ fn main() {
                                         detail,
                                     } => {
                                         s.push_toast(
-                                            format!("Update to {target_version} did not complete: {detail}"),
+                                            format!(
+                                                "Update to {target_version} did not complete: {detail}"
+                                            ),
                                             true,
                                         );
                                         cx.notify();
@@ -223,8 +233,6 @@ fn main() {
                         .await;
                 }
             });
-            runtime.spawn_harness_discovery();
-            state.update(cx, |s, cx| s.start_auto_connect_saved_hosts(cx));
             let weak_state = state.downgrade();
             cx.spawn(async move |cx| {
                 loop {
@@ -279,25 +287,23 @@ fn main() {
             if cfg!(target_os = "linux") {
                 options.window_decorations = Some(WindowDecorations::Client);
             }
-            let opened = cx
-                .open_window(options, |window, cx| {
-                    apply_sage_theme_preset(initial_theme, initial_preset, Some(window), cx);
-                    sage_acp_core::visibility::set_window_minimized(false);
-                    let close_state = state.clone();
-                    window.on_window_should_close(cx, move |window, cx| {
-                        handle_window_should_close(&close_state, window, cx)
-                    });
-                    let view = cx.new(|cx| {
-                        WorkbenchView::new_with_titlebar(
-                            state.clone(),
-                            Rc::new(sage_gpui_titlebar::render_titlebar),
-                            window,
-                            cx,
-                        )
-                    });
-                    cx.new(|cx| Root::new(view, window, cx))
-                })
-                ;
+            let opened = cx.open_window(options, |window, cx| {
+                apply_sage_theme_preset(initial_theme, initial_preset, Some(window), cx);
+                sage_acp_core::visibility::set_window_minimized(false);
+                let close_state = state.clone();
+                window.on_window_should_close(cx, move |window, cx| {
+                    handle_window_should_close(&close_state, window, cx)
+                });
+                let view = cx.new(|cx| {
+                    WorkbenchView::new_with_titlebar(
+                        state.clone(),
+                        Rc::new(sage_gpui_titlebar::render_titlebar),
+                        window,
+                        cx,
+                    )
+                });
+                cx.new(|cx| Root::new(view, window, cx))
+            });
             let window_handle = match opened {
                 Ok(handle) => handle,
                 Err(err) => {
@@ -307,12 +313,35 @@ fn main() {
                 }
             };
 
+            // Defer optional launch probes, maintenance, and remote auto-connect until after
+            // the first painted GPUI frame (#1435, #1383).
+            static POST_FIRST_FRAME: Once = Once::new();
+            let post_frame_rt = runtime.clone();
+            let post_frame_state = state.clone();
             let (tray_tx, mut tray_rx) = tokio::sync::mpsc::channel(16);
             let main_hwnd = window_handle
                 .update(cx, |_, window, _| {
                     ensure_window_visible_on_launch_with_state(window, want_maximized);
-                    window.on_next_frame(move |window, _| {
+                    window.on_next_frame(move |window, cx| {
                         ensure_window_visible_on_launch_with_state(window, want_maximized);
+                        let _ = perf_trace::mark_first_frame(startup_action);
+                        let _ = perf_trace::complete_action(
+                            startup_action,
+                            ActionOutcome::Completed,
+                        );
+                        POST_FIRST_FRAME.call_once(|| {
+                            post_frame_state.update(cx, |s, cx| {
+                                s.finish_deferred_startup(cx);
+                                s.start_auto_connect_saved_hosts(cx);
+                            });
+                            post_frame_rt.spawn_deferred_startup_maintenance();
+                            post_frame_rt.spawn_harness_discovery();
+                            let last_run = post_frame_rt.clone();
+                            sage_core::rt::spawn_blocking(move || {
+                                sage_acp_core::load_folders_beside_home();
+                                last_run.finish_interrupted_saves();
+                            });
+                        });
                     });
                     extract_window_hwnd(window)
                 })
@@ -332,6 +361,25 @@ fn main() {
                 tray_quit.shutdown();
                 clear_running_instance_for_profile(&quit_profile_dir);
                 async {}
+            })
+            .detach();
+            // Register runtime teardown AFTER window/shell quit hooks and await all
+            // tracked QuitFlushGuard holders before closing remote hosts & SQLite (#1443).
+            let runtime_quit = runtime.clone();
+            cx.on_app_quit(move |cx| {
+                let rt = runtime_quit.clone();
+                let pending_update = take_pending_update_apply(cx);
+                let profile = rt.profile_dir().to_path_buf();
+                async move {
+                    let _ = rt.await_quit_flushes().await;
+                    rt.flush_durable_writers();
+                    rt.repo_state().shutdown_watches();
+                    rt.lsp().shutdown_all_blocking();
+                    rt.shutdown_background_workers();
+                    if let Some(staged) = pending_update {
+                        finish_pending_update_swap(&profile, staged);
+                    }
+                }
             })
             .detach();
             let tray_state = state.clone();

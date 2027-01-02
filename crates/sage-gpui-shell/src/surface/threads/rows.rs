@@ -65,7 +65,9 @@ impl ThreadsPage {
     ) -> AnyElement {
         let (palette, columns) = (look.palette, look.layout.columns());
         let id = &thread.row.thread.thread_id;
-        let details = self.details.get(id);
+        let key = thread.row.key();
+        let row_key = self.table.row_key_for(thread.row.host_id, id);
+        let details = self.details.get(&key);
         let has_sides = !thread.row.side_chats.is_empty();
         let show_host_col = columns.host.is_some() && look.details.computer;
         let place: SharedString = if show_host_col {
@@ -83,16 +85,16 @@ impl ThreadsPage {
             .status
             .filter(|status| !look.details.status && look.details.shows(*status))
             .map(|status| {
-                let selector = format!("thread-mark-{id}");
+                let selector = format!("thread-mark-{row_key}");
                 div()
                     .debug_selector(move || selector)
                     .flex_shrink_0()
                     .child(status_mark(status, &palette))
             });
-        let host_selector = format!("thread-host-{id}");
+        let host_selector = format!("thread-host-{row_key}");
         let base_row = if expanded_group {
             group_row_shell(
-                id,
+                &row_key,
                 thread.spoken_title.clone(),
                 THREAD_ROW_PX,
                 true,
@@ -102,19 +104,25 @@ impl ThreadsPage {
             )
             .child(parent_trunk_tail(TRUNK_X_PX, 43.0, palette))
         } else {
-            row_shell(id, thread.spoken_title.clone(), THREAD_ROW_PX, look, cx)
-                .border_b_1()
-                .border_color(palette.hairline)
+            row_shell(
+                &row_key,
+                thread.spoken_title.clone(),
+                THREAD_ROW_PX,
+                look,
+                cx,
+            )
+            .border_b_1()
+            .border_color(palette.hairline)
         };
         let row = base_row
-            .map(|row| Self::with_menu(row, id, cx))
+            .map(|row| Self::with_menu(row, &row_key, cx))
             .child(
                 h_flex()
                     .flex_1()
                     .min_w_0()
                     .gap(px(12.0))
                     .items_center()
-                    .child(self.render_chevron(id, has_sides, palette, cx))
+                    .child(self.render_chevron(&key, &row_key, has_sides, palette, cx))
                     .child(
                         v_flex()
                             .flex_1()
@@ -128,7 +136,7 @@ impl ThreadsPage {
                             .when(
                                 !place.is_empty()
                                     || mark.is_some()
-                                    || (!show_host_col && thread.row.offline_cached),
+                                    || (!show_host_col && thread.offline_cached),
                                 |col| {
                                     col.child(
                                         h_flex()
@@ -140,20 +148,9 @@ impl ThreadsPage {
                                             .when(!place.is_empty(), |line| {
                                                 line.child(div().min_w_0().truncate().child(place))
                                             })
-                                            .when(
-                                                !show_host_col && thread.row.offline_cached,
-                                                |line| {
-                                                    line.child(
-                                                        div()
-                                                            .px(px(5.0))
-                                                            .rounded(px(4.0))
-                                                            .bg(palette.row_hover)
-                                                            .text_size(ui_px(10.0))
-                                                            .text_color(palette.text_muted)
-                                                            .child("Cached"),
-                                                    )
-                                                },
-                                            )
+                                            .when(!show_host_col && thread.offline_cached, |line| {
+                                                line.child(cached_pill(palette))
+                                            })
                                             .children(
                                                 mark.map(|mark| {
                                                     harness_mark(&mark, 12.0, &palette)
@@ -170,7 +167,7 @@ impl ThreadsPage {
                     width,
                     thread.row.host_id,
                     thread.host_name.clone(),
-                    thread.row.offline_cached && look.layout.shows_cached_badge(),
+                    thread.offline_cached && look.layout.shows_cached_badge(),
                     palette,
                 )
                 .debug_selector(move || host_selector)
@@ -192,7 +189,10 @@ impl ThreadsPage {
                     })
             }))
             .children(age.map(|age| age_cell(columns.updated, age, palette)))
-            .child(self.render_actions(thread, look, cx).w(px(columns.actions)));
+            .child(
+                self.render_actions(thread, &row_key, look, cx)
+                    .w(px(columns.actions)),
+            );
 
         if expanded_group {
             div()
@@ -220,7 +220,8 @@ impl ThreadsPage {
 
     fn render_chevron(
         &self,
-        thread_id: &str,
+        key: &sage_gpui_core::state::ThreadKey,
+        row_key: &str,
         has_sides: bool,
         palette: SagePalette,
         cx: &Context<Self>,
@@ -228,15 +229,15 @@ impl ThreadsPage {
         if !has_sides {
             return div().size(px(19.0)).flex_shrink_0().into_any_element();
         }
-        let expanded = self.expanded.contains(thread_id);
+        let expanded = self.expanded.contains(key);
         let label = if expanded {
             "Hide side threads"
         } else {
             "Show side threads"
         };
-        let id = thread_id.to_owned();
+        let target = key.clone();
         icon_button(
-            SharedString::from(format!("thread-expand-{thread_id}")),
+            SharedString::from(format!("thread-expand-{row_key}")),
             tinted_icon(fold_icon(expanded), 14.0, palette.text_muted),
             label,
         )
@@ -244,12 +245,18 @@ impl ThreadsPage {
         .hover(move |style| style.bg(palette.fill_soft))
         .on_click(cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();
-            this.set_expanded(&id, !expanded, cx);
+            this.set_expanded(target.clone(), !expanded, cx);
         }))
         .into_any_element()
     }
 
-    fn render_actions(&self, thread: &TableThread, look: &RowLook, cx: &Context<Self>) -> Div {
+    fn render_actions(
+        &self,
+        thread: &TableThread,
+        row_key: &str,
+        look: &RowLook,
+        cx: &Context<Self>,
+    ) -> Div {
         let id = &thread.row.thread.thread_id;
         let (icon, label) = if thread.done {
             (AssetIcon::Undo2, "Reopen")
@@ -261,18 +268,21 @@ impl ThreadsPage {
             .flex_shrink_0()
             .justify_end()
             .gap(px(4.0))
-            .when(!look.selected && !self.list.shows_menu(id), |actions| {
-                actions
-                    .invisible()
-                    .group_hover(row_group(id), |style| style.visible())
-            })
-            .child(render_peek_button(id, look, cx))
+            .when(
+                !look.selected && !self.list.shows_menu(row_key),
+                |actions| {
+                    actions
+                        .invisible()
+                        .group_hover(row_group(row_key), |style| style.visible())
+                },
+            )
+            .child(render_peek_button(row_key, look, cx))
             .child(
-                self.row_button(id, "done", icon, label, cx, move |this, cx| {
+                self.row_button(row_key, "done", icon, label, cx, move |this, cx| {
                     this.toggle_done(&done_id, cx);
                 }),
             )
-            .child(self.more_button(id, cx))
+            .child(self.more_button(row_key, cx))
     }
 }
 
@@ -359,6 +369,17 @@ pub(super) fn group_row_shell(
     }))
 }
 
+fn cached_pill(palette: SagePalette) -> Div {
+    div()
+        .flex_shrink_0()
+        .px(px(5.0))
+        .rounded(px(4.0))
+        .bg(palette.row_hover)
+        .text_size(ui_px(10.0))
+        .text_color(palette.text_muted)
+        .child("Cached")
+}
+
 pub(super) fn host_cell(
     width: f32,
     host_id: HostId,
@@ -368,18 +389,7 @@ pub(super) fn host_cell(
 ) -> Div {
     host_chip(host_id, host_name, 13.0, 12.0, None, palette)
         .w(px(width))
-        .when(show_cached, |cell| {
-            cell.child(
-                div()
-                    .flex_shrink_0()
-                    .px(px(5.0))
-                    .rounded(px(4.0))
-                    .bg(palette.row_hover)
-                    .text_size(ui_px(10.0))
-                    .text_color(palette.text_muted)
-                    .child("Cached"),
-            )
-        })
+        .when(show_cached, |cell| cell.child(cached_pill(palette)))
 }
 
 pub(super) fn update_cell(width: f32, text: SharedString) -> Div {

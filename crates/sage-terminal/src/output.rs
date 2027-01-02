@@ -61,7 +61,13 @@ impl TerminalOutputBuffer {
         if chunk.len() > OUTPUT_CHUNK_BYTES {
             return Err(TerminalError::Backend);
         }
+        if self.is_stopped() {
+            return Ok(());
+        }
         self.wait_for_reader()?;
+        if self.is_stopped() {
+            return Ok(());
+        }
         let mut ring = self.ring.lock().map_err(|_| TerminalError::Backend)?;
         for &byte in chunk {
             if byte == b'\n' {
@@ -84,6 +90,9 @@ impl TerminalOutputBuffer {
     fn wait_for_reader(&self) -> Result<(), TerminalError> {
         let started = Instant::now();
         loop {
+            if self.is_stopped() {
+                return Ok(());
+            }
             let mut ring = self.ring.lock().map_err(|_| TerminalError::Backend)?;
             let is_behind = ring.end().saturating_sub(ring.read_to) > UNREAD_BYTES;
             if !is_behind || ring.gave_up_at == Some(ring.read_to) {
@@ -108,7 +117,21 @@ impl TerminalOutputBuffer {
 
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
+        if let Ok(mut ring) = self.ring.lock() {
+            ring.truncations = ring.end();
+            ring.bytes.clear();
+            ring.bytes.shrink_to_fit();
+            ring.lines = 0;
+        }
         self.wake();
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
+    }
+
+    pub fn buffered_bytes(&self) -> usize {
+        self.ring.lock().map_or(0, |ring| ring.bytes.len())
     }
 
     pub fn mark_exited(&self) {

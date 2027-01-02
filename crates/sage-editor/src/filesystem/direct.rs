@@ -5,11 +5,15 @@ use std::{
 };
 
 use sage_core::error::{AppError, AppResult};
-use sage_workspace::{MAX_EDITABLE_BYTES, RootIdentity, Workspace, leaf_identity};
+use sage_domain::editor::{DocumentVersion, TextEncoding};
+use sage_workspace::{
+    MAX_EDITABLE_BYTES, RootIdentity, Workspace, decode_text, detect_line_ending, leaf_identity,
+};
 
 use super::{
-    DiskDocument, HeldParent, disk_document_from_bytes, ensure_path_names, is_not_found,
-    modified_at_millis, open_when_free, oversize_error, read_editable_bytes, wait_while_in_use,
+    DiskDocument, HeldParent, disk_document_from_bytes, disk_document_from_bytes_with_fp,
+    ensure_path_names, is_not_found, modified_at_millis, open_when_free, oversize_error,
+    read_editable_bytes, wait_while_in_use,
 };
 use crate::content::fingerprint;
 
@@ -18,6 +22,24 @@ pub struct DiskFileStat {
     pub byte_len: u64,
     pub modified_nanos: Option<u128>,
     pub identity: [u8; 24],
+}
+
+pub(crate) struct TrustedDiskHint<'a> {
+    pub(crate) stat: DiskFileStat,
+    pub(crate) version: &'a DocumentVersion,
+    pub(crate) line_ending: &'a str,
+    pub(crate) encoding: TextEncoding,
+}
+
+pub(crate) enum ConditionalDiskRead {
+    Unchanged {
+        version: DocumentVersion,
+        line_ending: String,
+        encoding: TextEncoding,
+        stat: DiskFileStat,
+    },
+    Changed(DiskDocument, DiskFileStat),
+    Deleted,
 }
 
 pub(crate) enum PreSwapCheck {
@@ -51,6 +73,76 @@ pub(crate) fn stat_disk_document(
         ));
     }
     Ok(Some(stat_from_metadata(&file, &metadata)?))
+}
+
+/// Opens the file once and either proves it unchanged (0 bytes hashed when a
+/// caller-verified `trusted` stat matches, or 1 single-handle fingerprint pass
+/// otherwise), decodes the updated document from the same handle, or reports `Deleted`.
+pub(crate) fn read_disk_document_if_changed(
+    workspace: &Workspace,
+    path: &str,
+    known_base: Option<&DocumentVersion>,
+    trusted: Option<TrustedDiskHint<'_>>,
+) -> AppResult<ConditionalDiskRead> {
+    wait_while_in_use(|| {
+        let (root, identity) = (workspace.root(), workspace.root_identity());
+        let file = match sage_workspace::open_workspace_text_file(root, identity, path, None) {
+            Ok(file) => file,
+            Err(error) if is_not_found(&error) => return Ok(ConditionalDiskRead::Deleted),
+            Err(error) => return Err(error),
+        };
+        let metadata = file.metadata()?;
+        if !metadata.is_file() {
+            return Err(AppError::InvalidRequest(
+                "resource is not a regular file".into(),
+            ));
+        }
+        if metadata.len() > MAX_EDITABLE_BYTES {
+            return Err(oversize_error());
+        }
+        let stat = stat_from_metadata(&file, &metadata)?;
+        if let Some(hint) = &trusted
+            && hint.stat == stat
+            && known_base.is_some_and(|known| {
+                known.fingerprint == hint.version.fingerprint
+                    && known.byte_len == hint.version.byte_len
+            })
+        {
+            return Ok(ConditionalDiskRead::Unchanged {
+                version: hint.version.clone(),
+                line_ending: hint.line_ending.to_owned(),
+                encoding: hint.encoding,
+                stat,
+            });
+        }
+        let bytes = read_editable_bytes(&file)?;
+        let byte_len = bytes.len() as u64;
+        let disk_fp = fingerprint(&bytes);
+        if known_base
+            .is_some_and(|known| known.fingerprint == disk_fp && known.byte_len == byte_len)
+        {
+            let (line_ending, encoding) = if let Some(hint) = &trusted
+                && hint.version.fingerprint == disk_fp
+            {
+                (hint.line_ending.to_owned(), hint.encoding)
+            } else {
+                let (raw_content, encoding) = decode_text(bytes)?;
+                (detect_line_ending(&raw_content).to_owned(), encoding)
+            };
+            return Ok(ConditionalDiskRead::Unchanged {
+                version: DocumentVersion {
+                    fingerprint: disk_fp,
+                    byte_len,
+                    modified_at: modified_at_millis(&metadata),
+                },
+                line_ending,
+                encoding,
+                stat,
+            });
+        }
+        let doc = disk_document_from_bytes_with_fp(&metadata, bytes, disk_fp)?;
+        Ok(ConditionalDiskRead::Changed(doc, stat))
+    })
 }
 
 impl HeldParent {

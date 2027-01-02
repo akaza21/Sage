@@ -1,10 +1,12 @@
-//! Archived chats card and off-UI-thread restore/delete actions for `settings/data_page.rs`.
+//! Keyset-paged Archived chats card and off-UI-thread restore/delete actions for `settings/data_page.rs` (`#1426`).
 
-use gpui::{ClickEvent, Context, Div, ParentElement, Styled as _, px};
+use std::collections::HashSet;
+
+use gpui::{Context, Div, ParentElement, Styled as _, px};
 use gpui_component::{IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_acp_store::ThreadSummaryCursor;
 use sage_core::error::AppResult;
-use sage_domain::chat::ArchivedChatSummary;
 use sage_host_protocol::id::HostId;
 
 use super::SettingsView;
@@ -20,7 +22,6 @@ use sage_gpui_core::ui::toast;
 
 const ARCHIVED_PAGE_SIZE: usize = 50;
 const NO_PROJECT: &str = "Chats without a project";
-const NO_PROJECT_SCOPE: &str = "__unscoped__";
 
 struct ArchivedRow {
     project_id: String,
@@ -36,44 +37,40 @@ pub(super) fn render_archived_chats_card(
     cx: &mut Context<SettingsView>,
 ) -> Div {
     let state = view.state.read(cx);
-    let archived_in = |id: &str, name: &str, chats: &[ArchivedChatSummary]| -> Vec<ArchivedRow> {
-        let row = |chat: &ArchivedChatSummary| ArchivedRow {
-            project_id: id.to_owned(),
-            project_name: name.to_owned(),
-            chat_id: chat.id.clone(),
-            title: display_chat_title(&chat.title),
-            other_chats: chat.other_chats,
-        };
-        chats.iter().map(row).collect()
-    };
-    let mut scopes = vec![(None, "All".to_owned())];
-    let mut archived = Vec::new();
+    let mut scopes: Vec<(Option<String>, String)> = vec![(None, "All".to_owned())];
     for project in &state.projects {
-        let chats = archived_in(&project.id, &project.name, &project.rail_archived);
-        if !chats.is_empty() {
-            let scope = Some(project.id.clone());
-            scopes.push((scope.clone(), project.name.clone()));
-            archived.push((scope, chats));
-        }
+        scopes.push((Some(project.id.clone()), project.name.clone()));
     }
-    let unscoped: Vec<_> = (state.unscoped_chats.iter())
-        .flat_map(|group| archived_in(&group.id, NO_PROJECT, &group.rail_archived))
+    for group in &state.unscoped_chats {
+        scopes.push((Some(group.id.clone()), NO_PROJECT.to_owned()));
+    }
+
+    let ds = &view.data_storage;
+    let shown: Vec<ArchivedRow> = ds
+        .archived_items
+        .iter()
+        .map(|item| ArchivedRow {
+            project_id: item.project_id.clone(),
+            project_name: item
+                .project_name
+                .as_deref()
+                .filter(|n| !n.is_empty())
+                .unwrap_or(NO_PROJECT)
+                .to_owned(),
+            chat_id: item.summary.id.clone(),
+            title: display_chat_title(&item.summary.title),
+            other_chats: item.summary.other_chats,
+        })
         .collect();
-    if !unscoped.is_empty() {
-        let scope = Some(NO_PROJECT_SCOPE.to_owned());
-        scopes.push((scope.clone(), NO_PROJECT.to_owned()));
-        archived.push((scope, unscoped));
-    }
-    let chosen = &view.archived_scope;
-    archived.retain(|(scope, _)| chosen.is_none() || scope == chosen);
-    let shown: Vec<_> = archived.into_iter().flat_map(|(_, chats)| chats).collect();
-    let total = shown.len();
-    let total_pages = total.div_ceil(ARCHIVED_PAGE_SIZE).max(1);
-    let page = view.archived_page.min(total_pages - 1);
+    let loaded_count = shown.len();
+    let total = ds.archived_total.max(loaded_count as u64);
 
     let mut rows = Vec::new();
     if scopes.len() > 1 {
-        let choices = (scopes.into_iter().enumerate())
+        let chosen = &view.archived_scope;
+        let choices = scopes
+            .into_iter()
+            .enumerate()
             .map(|(idx, (id, label))| (format!("arch-scope-{idx}"), label, id));
         rows.push(card_row().child(wrapped_pills(choice_pills(
             choices,
@@ -84,46 +81,42 @@ pub(super) fn render_archived_chats_card(
                 this.archived_scope = scope;
                 this.archived_page = 0;
                 this.confirming = None;
-                cx.notify();
+                this.reload_settings_archived_pages(cx);
             },
         ))));
     }
-    if total == 0 {
-        rows.push(note_row("No archived chats in this scope.", palette));
-    }
-    let on_page = (shown.into_iter())
-        .skip(page * ARCHIVED_PAGE_SIZE)
-        .take(ARCHIVED_PAGE_SIZE);
-    rows.extend(on_page.map(|row| render_archived_row(row, view, palette, cx)));
-
-    if total_pages > 1 {
-        let turn = |id, label, icon, disabled, to: usize| {
-            let on_click = cx.listener(move |this: &mut SettingsView, _: &ClickEvent, _, cx| {
-                this.archived_page = to;
-                this.confirming = None;
-                cx.notify();
-            });
-            action_button(id, label, icon, disabled, palette, on_click)
+    if loaded_count == 0 {
+        let note = if ds.archived_loading {
+            "Loading archived chats…"
+        } else {
+            "No archived chats in this scope."
         };
-        let shown = format!("Page {} of {total_pages}", page + 1);
-        let turns = [
-            turn(
-                "arch-prev",
-                "Previous",
-                IconName::ChevronLeft,
-                page == 0,
-                page.saturating_sub(1),
-            ),
-            turn(
-                "arch-next",
-                "Next",
-                IconName::ChevronRight,
-                page + 1 >= total_pages,
-                page + 1,
-            ),
-        ];
-        let shown = muted_text(px(12.0), shown, palette);
-        rows.push(card_row().child(split_row(shown, buttons(turns))));
+        rows.push(note_row(note, palette));
+    }
+    rows.extend(
+        shown
+            .into_iter()
+            .map(|row| render_archived_row(row, view, palette, cx)),
+    );
+
+    if ds.archived_cursor.is_some() {
+        let shown_text = format!("Showing {loaded_count} of {total} archived chats");
+        let load_more = action_button(
+            "arch-load-more",
+            if ds.archived_loading {
+                "Loading…"
+            } else {
+                "Load more"
+            },
+            IconName::ChevronDown,
+            ds.archived_loading,
+            palette,
+            cx.listener(|this, _, _, cx| this.load_more_settings_archived(cx)),
+        );
+        rows.push(card_row().child(split_row(
+            muted_text(px(12.0), shown_text, palette),
+            buttons([load_more]),
+        )));
     }
 
     section_with_right(
@@ -184,6 +177,80 @@ fn render_archived_row(
 }
 
 impl SettingsView {
+    pub(super) fn ensure_settings_archived_loaded(&mut self, cx: &mut Context<Self>) {
+        if !self.data_storage.archived_loaded && !self.data_storage.archived_loading {
+            self.reload_settings_archived_pages(cx);
+        }
+    }
+
+    pub(super) fn reload_settings_archived_pages(&mut self, cx: &mut Context<Self>) {
+        self.data_storage.archived_load_gen = self.data_storage.archived_load_gen.wrapping_add(1);
+        self.data_storage.archived_cursor = None;
+        self.data_storage.archived_loading = false;
+        self.data_storage.archived_load_task = None;
+        self.fetch_settings_archived_page(None, false, cx);
+    }
+
+    fn load_more_settings_archived(&mut self, cx: &mut Context<Self>) {
+        if self.data_storage.archived_loading {
+            return;
+        }
+        let Some(cursor) = self.data_storage.archived_cursor.clone() else {
+            return;
+        };
+        self.fetch_settings_archived_page(Some(cursor), true, cx);
+    }
+
+    fn fetch_settings_archived_page(
+        &mut self,
+        cursor: Option<ThreadSummaryCursor>,
+        append: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let generation = self.data_storage.archived_load_gen;
+        let project_id = self.archived_scope.clone();
+        let host_id = self.state.read(cx).active_host_id();
+        self.data_storage.archived_loading = true;
+        self.data_storage.archived_load_task = self.in_background(
+            cx,
+            move |runtime| {
+                runtime.page_archived_threads_for_host(
+                    host_id,
+                    project_id.as_deref(),
+                    None,
+                    cursor,
+                    ARCHIVED_PAGE_SIZE,
+                )
+            },
+            move |this, res, _| {
+                if this.data_storage.archived_load_gen != generation {
+                    return;
+                }
+                this.data_storage.archived_loading = false;
+                this.data_storage.archived_loaded = true;
+                if let Ok(page) = res {
+                    this.data_storage.archived_total = page.total_roots;
+                    this.data_storage.archived_cursor = page.next_cursor;
+                    if append {
+                        let existing: HashSet<String> = this
+                            .data_storage
+                            .archived_items
+                            .iter()
+                            .map(|item| item.summary.id.clone())
+                            .collect();
+                        for item in page.items {
+                            if !existing.contains(&item.summary.id) {
+                                this.data_storage.archived_items.push(item);
+                            }
+                        }
+                    } else {
+                        this.data_storage.archived_items = page.items;
+                    }
+                }
+            },
+        );
+    }
+
     pub(super) fn unarchive_chat_from_settings(
         &mut self,
         project_id: String,
@@ -236,7 +303,11 @@ impl SettingsView {
             this.state
                 .update(cx, |s, cx| s.forget_deleted_chats(host_id, deleted, cx));
             match &res {
-                Ok(deleted) => toast(&this.state, done_message(deleted.len()), false, cx),
+                Ok(deleted) => {
+                    toast(&this.state, done_message(deleted.len()), false, cx);
+                    this.reload_settings_archived_pages(cx);
+                    this.refresh_data_storage(cx);
+                }
                 Err(err) => toast(
                     &this.state,
                     format!("{err_prefix}. {}", err.public_message()),

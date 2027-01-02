@@ -22,7 +22,7 @@ use sage_host_protocol::codec::FramePartAssembler;
 use sage_host_protocol::frame::{ClientCapabilities, PROTOCOL_VERSION, RpcLane, WireFrame};
 use sage_host_protocol::id::RemotePath;
 use sage_host_protocol::route::{HostConnectError, RouteKind};
-use sage_host_protocol::rpc::{HostRequest, HostResponse, TerminalOpRequest};
+use sage_host_protocol::rpc::{HostRequest, HostResponse, HostRpcError, TerminalOpRequest};
 use sage_host_runtime::backend::{HostBackend, HostRunMode};
 use sage_host_runtime::local_engine::LocalHostEngine;
 use sage_remote_transport::TransportError;
@@ -237,6 +237,7 @@ fn tailscale_loopback_rejects_non_loopback_bind_header_spoof_and_serves_wss_rpc(
                 client_capabilities: ClientCapabilities {
                     frame_parts_48k: true,
                     browser_mcp: false,
+                    ..ClientCapabilities::default()
                 },
                 last_event_log_id: None,
                 last_event_seq: 0,
@@ -434,11 +435,7 @@ fn an_open_app_is_shared_until_the_device_is_removed() {
         write_wire_frame(&mut over_ssh, &hello, true).await.unwrap();
         shared.disconnect_devices();
         ends(session).await;
-        let ask = WireFrame::RpcRequest {
-            req_id: 1,
-            lane: RpcLane::Control,
-            payload: open_terminal(),
-        };
+        let ask = WireFrame::rpc_request(1, RpcLane::Control, open_terminal());
         write_wire_frame(&mut over_ssh, &ask, true).await.unwrap();
         let mut parts = FramePartAssembler::new(1 << 20);
         while !matches!(
@@ -493,11 +490,7 @@ fn an_open_app_keeps_its_window_and_ends_what_other_computers_started() {
             last_event_seq: 0,
         };
         let ask = async |stream: &mut LocalStream, payload: HostRequest| {
-            let request = WireFrame::RpcRequest {
-                req_id: 1,
-                lane: RpcLane::Data,
-                payload,
-            };
+            let request = WireFrame::rpc_request(1, RpcLane::Data, payload);
             let mut parts = FramePartAssembler::new(1 << 20);
             write_wire_frame(stream, &request, true).await.unwrap();
             loop {
@@ -560,5 +553,154 @@ fn an_open_app_keeps_its_window_and_ends_what_other_computers_started() {
         assert_eq!(engine.active_pty_count(), 0);
         assert!(is_chat_visible(&near_chat) && !is_chat_visible(&far_chat));
         assert!(!is_window_minimized());
+    });
+}
+
+#[test]
+fn tailscale_http_attachment_binds_ws_client_ownership_and_rejects_cross_client() {
+    let dir = TempDir::new("attach-owner");
+    let profile = dir.0.join("profile");
+    let ws = dir.0.join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    let engine =
+        Arc::new(LocalHostEngine::open_in(profile.clone(), HostRunMode::InProcess).unwrap());
+    let host_id = engine.host_instance_id();
+    let pid = engine.create_project(&ws).unwrap().project.unwrap().id;
+    let cid = engine.create_chat(&pid).unwrap();
+
+    let rt = Builder::new_multi_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let shared = SharedComputer::start(Arc::clone(&engine)).await.unwrap();
+        let upstream = SocketAddr::from(([127, 0, 0, 1], shared.local_port()));
+        let (tls_addr, roots) = spawn_tls_bridge(upstream, "peer.tailnet.ts.net");
+        let tls = TlsClientOptions {
+            custom_roots: Some(roots),
+            connect_addr: Some(tls_addr),
+        };
+        let wss_url = format!("wss://peer.tailnet.ts.net:{}", tls_addr.port());
+        let creds_a = CredentialStore::in_dir(dir.0.join("creds-a"));
+        let creds_b = CredentialStore::in_dir(dir.0.join("creds-b"));
+
+        let code_a = create_pairing_code(&profile).unwrap();
+        let paired_a = pair_with_host(&wss_url, &code_a.code, "laptop-a", &creds_a, &tls)
+            .await
+            .unwrap();
+        let code_b = create_pairing_code(&profile).unwrap();
+        let paired_b = pair_with_host(&wss_url, &code_b.code, "laptop-b", &creds_b, &tls)
+            .await
+            .unwrap();
+
+        let sess_a = RemoteHostSession::connect_once(
+            Arc::new(WssConnector {
+                wss_url: wss_url.clone(),
+                token: paired_a.token.clone(),
+                tls: tls.clone(),
+            }),
+            SessionConfig {
+                client_id: "ws-client-a".into(),
+                client_version: "0.2.0".into(),
+                expected_host_id: Some(host_id),
+                auth_proof: None,
+            },
+        )
+        .await
+        .unwrap();
+        let sess_b = RemoteHostSession::connect_once(
+            Arc::new(WssConnector {
+                wss_url: wss_url.clone(),
+                token: paired_b.token.clone(),
+                tls: tls.clone(),
+            }),
+            SessionConfig {
+                client_id: "ws-client-b".into(),
+                client_version: "0.2.0".into(),
+                expected_host_id: Some(host_id),
+                auth_proof: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        // Client A stages an attachment via HTTPS without X-Sage-Client-Id; listener binds it
+        // to Client A's authenticated WS session ("ws-client-a"), never hardcoded "tailscale-upload".
+        upload_prompt_attachment(
+            &wss_url,
+            &paired_a.token,
+            "up-ts-owner",
+            "image/png",
+            b"\x89PNG\r\n",
+            &tls,
+        )
+        .await
+        .expect("HTTPS attachment upload succeeds for Client A");
+
+        // Client B attempting to spoof Client A's X-Sage-Client-Id over HTTP gets 403 Forbidden.
+        let spoof_req = format!(
+            "POST /sage/v1/attachments HTTP/1.1\r\n\
+             Host: 127.0.0.1\r\n\
+             Authorization: Bearer {}\r\n\
+             X-Sage-Client-Id: ws-client-a\r\n\
+             X-Sage-Upload-Id: up-spoof\r\n\
+             X-Sage-Chunk-Index: 0\r\n\
+             X-Sage-Total-Chunks: 1\r\n\
+             X-Sage-Media-Type: image/png\r\n\
+             Content-Length: 4\r\n\r\nPNG!",
+            paired_b.token
+        );
+        let (spoof_status, _) = send_raw_http(upstream, &spoof_req);
+        assert_eq!(
+            spoof_status, 403,
+            "cross-device X-Sage-Client-Id spoof must return 403"
+        );
+
+        let send_prompt = |upload_id: &str| HostRequest::SendPrompt {
+            client_intent_id: Default::default(),
+            project_id: pid.clone(),
+            chat_id: cid.clone(),
+            binding_id: "missing-binding".into(),
+            model_id: None,
+            effort: None,
+            access_mode: serde_json::from_value(serde_json::json!("ask")).unwrap(),
+            prompt_text: "inspect".into(),
+            staged_attachment_ids: vec![upload_id.to_owned()],
+        };
+
+        // Cross-client WS SendPrompt by Client B is rejected with PermissionDenied.
+        let cross_err = sess_b
+            .call("ws-client-b", send_prompt("up-ts-owner"))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(cross_err, HostRpcError::PermissionDenied { .. }),
+            "expected PermissionDenied for cross-client attachment access, got {cross_err:?}"
+        );
+
+        // Owning WS Client A passes verify_owner AND consumes take_staged (fails later on missing
+        // harness binding, NOT PermissionDenied or NotFound).
+        let owner_first = sess_a
+            .call("ws-client-a", send_prompt("up-ts-owner"))
+            .await
+            .unwrap_err();
+        assert!(
+            !matches!(
+                owner_first,
+                HostRpcError::PermissionDenied { .. } | HostRpcError::NotFound { .. }
+            ),
+            "owning WS client must pass attachment ownership & take_staged, got {owner_first:?}"
+        );
+
+        // Re-sending with the already-consumed upload_id now yields NotFound, proving take_staged succeeded.
+        let owner_second = sess_a
+            .call("ws-client-a", send_prompt("up-ts-owner"))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(owner_second, HostRpcError::NotFound { .. }),
+            "consumed upload must return NotFound on reuse, got {owner_second:?}"
+        );
+
+        sess_a.shutdown();
+        sess_b.shutdown();
+        shared.stop().await;
     });
 }

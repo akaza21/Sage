@@ -39,7 +39,8 @@ pub(super) fn apply_events(
     owner: &AdapterStoreOwner,
     events: &[AdapterInboundEvent],
 ) -> Result<bool, StoreError> {
-    let mut events = events.iter();
+    let coalesced = super::child_coalesce::coalesce_child_live_events(events);
+    let mut events = coalesced.iter();
     let mut applied = false;
     let mut retention = RetentionDropSummary::default();
     while let Some(event) = events.next() {

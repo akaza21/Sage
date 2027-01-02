@@ -195,11 +195,12 @@ fn schema_version_gate_upgrades_once_and_strips_dead_multicursor_key() {
     drop(raw);
 
     let store = SettingsStore::open(&path).unwrap();
+    assert!(store.migrated_on_open());
     let version: i64 = Connection::open(&path)
         .unwrap()
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 1);
+    assert_eq!(version, 2);
     assert!(!default_editor_settings().contains_key("editor.multiCursorModifier"));
     assert_eq!(
         store
@@ -231,8 +232,9 @@ fn schema_version_gate_upgrades_once_and_strips_dead_multicursor_key() {
     assert_eq!((user_left, proj_left), (0, 0));
     drop(check);
 
-    // Reopening with user_version = 1 skips re-migration and preserves values.
+    // Reopening with current user_version skips re-migration fast-path and preserves values.
     let reopened = SettingsStore::open(&path).unwrap();
+    assert!(!reopened.migrated_on_open());
     assert_eq!(
         reopened.editor_settings().unwrap().get("editor.tabSize"),
         Some(&EditorValue::Int(4))

@@ -26,8 +26,10 @@ use super::{
 };
 
 mod harness_turn;
+mod idle_child;
 mod rebind;
 pub(crate) use harness_turn::{JOINED_TURN_REFUSED, refused_turn_notice};
+use idle_child::PendingIdleChildBatch;
 
 impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPumpParts<A, J, R> {
     pub async fn accept_idle_stdout_chunk(
@@ -54,12 +56,14 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
     ) -> Result<(), AdapterPumpError> {
         let mut refused = Ok(());
         let mut session_events = PendingSessionEvents::default();
+        let mut child_batch = PendingIdleChildBatch::default();
         loop {
             match DecodedStep::read(&mut self.idle_decoder, read)? {
                 DecodedStep::None => {}
                 DecodedStep::Unadmittable(envelope) => {
                     if let Some(batch) = route_unadmittable_envelope(&mut self.adapter, *envelope)?
                     {
+                        self.flush_idle_child_batch(&mut child_batch).await?;
                         let (_, egress) = batch.into_parts();
                         super::write_idle_egress(&mut self.adapter, egress, transport)?;
                     }
@@ -72,12 +76,16 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
                                 batch,
                                 &frame,
                                 &mut session_events,
+                                &mut child_batch,
                                 now_millis,
                                 transport,
                             )
                             .await?;
                         }
-                        Err(IngestFailure::Frame(failure)) => return Err(failure.into()),
+                        Err(IngestFailure::Frame(failure)) => {
+                            self.flush_idle_child_batch(&mut child_batch).await?;
+                            return Err(failure.into());
+                        }
                         Err(IngestFailure::Adapter(error)) => {
                             refused = Err(NonfatalRefusal::from_adapter(&error).ok_or(error)?);
                         }
@@ -89,6 +97,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
             }
             read = StdoutRead::Buffered;
         }
+        self.flush_idle_child_batch(&mut child_batch).await?;
         self.commit_session_events(session_events, chunk_bytes, now_millis)
             .await?;
         Ok(refused?)
@@ -99,6 +108,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         batch: AdapterBatch,
         frame: &Frame,
         session_events: &mut PendingSessionEvents,
+        child_batch: &mut PendingIdleChildBatch,
         now_millis: i64,
         transport: &mut impl super::EgressTransport,
     ) -> Result<(), AdapterPumpError> {
@@ -106,8 +116,9 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         if egress.iter().any(|value| !value.token().idle_writable()) {
             return Err(FrameFailure::kind_only(FrameFailureKind::IdleEgress).into());
         }
+        let frame_bytes = frame.len().max(1);
         for event in events {
-            let (event, notice) = match event {
+            let (event, payload_bytes, notice) = match event {
                 AdapterEvent::ChildLiveItem {
                     child_thread_id,
                     child_turn_id,
@@ -117,7 +128,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
                     tool_state,
                     payload,
                 } => {
-                    let payload_digest = super::payload::payload_measure(&payload)?.digest;
+                    let measured = super::payload::payload_measure(&payload)?;
                     let notice = self.child_item_notice(&child_turn_id);
                     let event = DurableAdapterEvent::ChildLiveItem {
                         scope: self.last_turn_scope(),
@@ -128,10 +139,10 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
                         lifecycle,
                         tool_state,
                         payload,
-                        payload_digest,
+                        payload_digest: measured.digest,
                         now_millis,
                     };
-                    (event, notice)
+                    (event, measured.bytes, notice)
                 }
                 AdapterEvent::ChildTurnStatus {
                     child_thread_id,
@@ -145,7 +156,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
                         status,
                         now_millis,
                     };
-                    (event, TurnNotice::Possible)
+                    (event, 64, TurnNotice::Possible)
                 }
                 AdapterEvent::Session { id, event } => {
                     if self.session_intent.owns(&id) {
@@ -161,16 +172,34 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
                 | AdapterEvent::IgnoredDuplicate
                 | AdapterEvent::Absorbed => continue,
                 _ => {
+                    self.flush_idle_child_batch(child_batch).await?;
                     let note = self.adapter.frame_rejection_note();
                     return Err(FrameFailure::from_adapter(frame, note).into());
                 }
             };
-            let receipt = self.journal.commit(vec![event], frame.len().max(1)).await?;
-            if let Some(epoch) = receipt.child_projection_epoch {
-                self.publish(receipt.projection_revision, epoch, notice);
+            if child_batch.would_exceed(&event, payload_bytes, frame_bytes) {
+                self.flush_idle_child_batch(child_batch).await?;
             }
+            child_batch.push(event, payload_bytes, frame_bytes, notice);
+        }
+        if !egress.is_empty() {
+            self.flush_idle_child_batch(child_batch).await?;
         }
         super::write_idle_egress(&mut self.adapter, egress, transport)
+    }
+
+    async fn flush_idle_child_batch(
+        &mut self,
+        child_batch: &mut PendingIdleChildBatch,
+    ) -> Result<(), AdapterPumpError> {
+        let Some((events, actual_bytes, notice)) = child_batch.take() else {
+            return Ok(());
+        };
+        let receipt = self.journal.commit(events, actual_bytes.max(1)).await?;
+        if let Some(epoch) = receipt.child_projection_epoch {
+            self.publish(receipt.projection_revision, epoch, notice);
+        }
+        Ok(())
     }
 
     fn last_turn_scope(&self) -> TurnScope {

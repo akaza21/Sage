@@ -3,7 +3,7 @@ use std::{future::Future, path::Path};
 use sage_core::error::AppResult;
 use sage_db::database::Database;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub mod idle_engine;
 #[cfg(test)]
 pub mod rewind_history;

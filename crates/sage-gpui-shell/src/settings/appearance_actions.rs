@@ -34,6 +34,7 @@ impl SettingsView {
         self.state.update(cx, |s, cx| {
             let _ = s.rename_local_device(custom.as_deref(), cx);
         });
+        cx.notify();
     }
 
     pub(super) fn reset_local_device_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -437,37 +437,6 @@ pub enum NavHistoryEntry {
     },
 }
 
-pub type DbArtifactsEntry = (
-    String,
-    String,
-    u64,
-    Vec<crate::artifacts::ChatArtifact>,
-    Vec<sage_core::artifacts::ArtifactAnnotation>,
-);
-
-/// Single state-owned active-chat artifact store & loader (`R5`/`X5`/`X8`), shared by Overview
-/// and the right-pane Artifacts lens with zero duplicate loaders or caches.
-#[derive(Default)]
-pub struct OverviewArtifactsState {
-    pub unsaved: super::unsaved_artifacts::UnsavedArtifacts,
-    pub db: Option<DbArtifactsEntry>,
-    pub older: Option<(String, String, Vec<crate::artifacts::ChatArtifact>)>,
-    pub older_head_cursor: Option<sage_acp_protocol::intent::PageCursor>,
-    pub next_older_cursor: Option<sage_acp_protocol::intent::PageCursor>,
-    pub older_loaded_chat: Option<(String, String)>,
-    pub older_requested_key: Option<(
-        String,
-        String,
-        Option<sage_acp_protocol::intent::PageCursor>,
-    )>,
-    pub loading_older: bool,
-    pub requested: Option<(String, String, u64)>,
-    pub task: Option<gpui::Task<()>>,
-    pub older_task: Option<gpui::Task<()>>,
-}
-
-impl OverviewArtifactsState {
-    pub(crate) fn clear(&mut self) {
-        *self = Self::default();
-    }
-}
+pub use super::async_refresh::overview_artifacts::{
+    DbArtifactsEntry, OverviewArtifactOverviewEntry, OverviewArtifactsState,
+};

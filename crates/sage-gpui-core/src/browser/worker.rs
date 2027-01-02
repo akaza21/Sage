@@ -25,7 +25,7 @@ type LiveBusSlot = Arc<Mutex<Option<(Arc<CdpPipeBus>, String)>>>;
 const SCREENCAST_POLL_MS: u64 = 500;
 
 #[derive(Default)]
-struct Slot {
+pub(super) struct Slot {
     pending_scroll: ScrollPending,
     pending_cmds: VecDeque<(u64, WorkerCommand)>,
     shutdown: bool,
@@ -33,7 +33,7 @@ struct Slot {
 }
 
 impl Slot {
-    fn is_idle(&self) -> bool {
+    pub(super) fn is_idle(&self) -> bool {
         !self.shutdown && self.pending_cmds.is_empty() && !self.pending_scroll.has_motion()
     }
 }
@@ -44,6 +44,7 @@ pub(super) struct SessionWorker {
     shared: Arc<(Mutex<Slot>, Condvar)>,
     bus_slot: LiveBusSlot,
     out: WorkerOutbox,
+    frame_gate: sage_browser::TabFrameGate,
 }
 
 impl Drop for SessionWorker {
@@ -57,6 +58,7 @@ impl SessionWorker {
         let shared = Arc::new((Mutex::new(Slot::default()), Condvar::new()));
         let bus_slot: LiveBusSlot = Arc::new(Mutex::new(None));
         let out = WorkerOutbox::new();
+        let frame_gate = sage_browser::TabFrameGate::new();
         let (ts, bs) = (shared.clone(), bus_slot.clone());
         let id = launch.id;
         let proxy_socks5_port = launch.proxy_socks5_port;
@@ -66,6 +68,7 @@ impl SessionWorker {
             is_sandbox: launch.sandbox.is_some(),
             screencast_enabled: launch.visible,
             frozen: false,
+            frame_gate: frame_gate.clone(),
             screencast_failures: 0,
             screencast_retry_at: None,
             started_nav: None,
@@ -81,6 +84,7 @@ impl SessionWorker {
                 shared,
                 bus_slot,
                 out: out.clone(),
+                frame_gate,
             },
             out,
         ))
@@ -92,6 +96,10 @@ impl SessionWorker {
 
     pub(super) const fn proxy_socks5_port(&self) -> Option<u16> {
         self.proxy_socks5_port
+    }
+
+    pub(super) fn frame_gate(&self) -> &sage_browser::TabFrameGate {
+        &self.frame_gate
     }
 
     pub(super) fn live_bus_and_session(&self) -> Option<(Arc<CdpPipeBus>, String)> {
@@ -133,6 +141,7 @@ impl SessionWorker {
     }
 
     pub(super) fn shutdown(&self) {
+        self.frame_gate.unload();
         self.out.mark_closed();
         self.leave_page();
         let mut s = lock(&self.shared.0);
@@ -275,39 +284,8 @@ fn run_worker(
         return;
     }
     loop {
-        let mut s = lock(&shared.0);
-        if let Some(due) = session.input_frame_due {
-            let wait = due.saturating_duration_since(Instant::now());
-            s = shared
-                .1
-                .wait_timeout_while(s, wait, |slot| slot.is_idle())
-                .unwrap_or_else(|e| e.into_inner())
-                .0;
-        } else if !ctx.screencast_enabled {
-            while s.is_idle() {
-                if let Some(wait) = ctx.answer_poll(&session) {
-                    s = shared
-                        .1
-                        .wait_timeout(s, wait)
-                        .unwrap_or_else(|e| e.into_inner())
-                        .0;
-                    break;
-                } else if ctx.frozen || ctx.is_sandbox {
-                    s = shared.1.wait(s).unwrap_or_else(|e| e.into_inner());
-                } else {
-                    let audio_wait = Duration::from_secs(1)
-                        .saturating_sub(last_audio_poll.elapsed())
-                        .max(Duration::from_millis(50));
-                    let wait = session.clamp_title_wait(audio_wait);
-                    s = shared
-                        .1
-                        .wait_timeout(s, wait)
-                        .unwrap_or_else(|e| e.into_inner())
-                        .0;
-                    break;
-                }
-            }
-        }
+        let mut s =
+            super::worker_idle::wait_for_next_work(&shared, &ctx, &session, last_audio_poll);
         if s.shutdown {
             break;
         }
@@ -333,13 +311,16 @@ fn run_worker(
             let frame = session.capture_frame_with_timeout(super::cdp_pipe::INPUT_TIMEOUT);
             session.read_title_again_soon();
             ctx.frame(0, frame, false)
-        } else if ctx.screencast_enabled {
+        } else if ctx.screencast_enabled && !ctx.frozen {
             ctx.ensure_screencast(&mut session);
             let poll_wait = ctx.answer_poll(&session).unwrap_or_else(|| {
                 session.clamp_title_wait(Duration::from_millis(SCREENCAST_POLL_MS))
             });
             match session.poll_screencast_frame(poll_wait) {
-                Ok(Some(snap)) => ctx.frame(0, Ok(snap), false),
+                Ok(Some(snap)) if ctx.frame_gate.admit_frame() => {
+                    super::worker_idle::record_screencast_delivery(ctx.frozen);
+                    ctx.frame(0, Ok(snap), false)
+                }
                 Err(err) if err.is_transport() => ctx.err(0, err, false),
                 _ => true,
             }
@@ -356,7 +337,7 @@ fn run_worker(
                 .push(|b| extend_capped(&mut b.adopted_popups, 4, adopted));
         }
         ctx.flush_meta_and_bridge(&mut session);
-        if !ctx.is_sandbox && !ctx.frozen {
+        if !ctx.is_sandbox && !ctx.frozen && ctx.frame_gate.admit_tick() {
             let console_evs = session.take_console_events();
             if !console_evs.is_empty() {
                 ctx.out

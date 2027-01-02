@@ -67,9 +67,28 @@ impl super::EditorView {
         )
     }
 
+    pub fn editor_owner_memory_stats(
+        &self,
+        cx: &App,
+    ) -> Vec<sage_resource_monitor::OwnerMemoryStat> {
+        super::memory_budget::editor_owner_memory_stats(self, cx)
+    }
+
     pub fn sleep_clean_views(&mut self, cx: &mut Context<Self>) {
         self.editor_asleep = true;
         self.enforce_live_view_budget(cx);
+        self.parked_undo_history
+            .trim_to_budget(super::memory_budget::MAX_PARKED_UNDO_TOTAL_BYTES);
+        self.recent_code_tabs
+            .retain(|tab| self.code_tabs.contains_key(tab));
+        self.seen_in_visit
+            .1
+            .retain(|tab| self.code_tabs.contains_key(tab));
+        self.state
+            .read(cx)
+            .runtime
+            .shared_diff_cache()
+            .trim_on_sleep();
         if self.active_code_view(cx).is_none() {
             self.rail
                 .update(cx, |rail, cx| rail.follow_file(None, None, cx));
@@ -78,6 +97,7 @@ impl super::EditorView {
     }
 
     pub(super) fn evict_live_view(&mut self, key: &SideTab, cx: &mut Context<Self>) {
+        self.seen_in_visit.1.remove(key);
         if let Some((view, _)) = self.code_tabs.remove(key) {
             let doc_ent = view.read(cx).document.clone();
             let place = {
@@ -97,6 +117,8 @@ impl super::EditorView {
             }
             if !self.code_tabs.keys().any(|(_, id)| id == &key.1) {
                 let history = doc_ent.update(cx, |doc, _| {
+                    doc.snapshot_cache.clear();
+                    doc.lsp.close();
                     doc.undo_history.stamp_tip(&doc.text.0);
                     std::mem::take(&mut doc.undo_history)
                 });
@@ -109,14 +131,17 @@ impl super::EditorView {
         }
         if let Some(view) = self.diff_tabs.remove(key) {
             self.focused_diff_tab.take_if(|tab| tab == key);
-            let v = view.read(cx);
-            if v.tab_id != EditorTab::REVIEW_ID {
-                let place = DiffPlace {
+            let place = {
+                let v = view.read(cx);
+                (v.tab_id != EditorTab::REVIEW_ID).then(|| DiffPlace {
                     scope: v.scope.clone(),
                     split_mode: Some(v.split_mode),
-                };
+                })
+            };
+            if let Some(place) = place {
                 self.parked_diff_places.insert(key.clone(), place);
             }
+            view.update(cx, |diff, cx| diff.release_for_eviction(cx));
         }
     }
 

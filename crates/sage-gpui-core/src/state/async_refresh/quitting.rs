@@ -1,4 +1,6 @@
-//! What must still reach other computers before Sage closes.
+//! Bounded concurrent remote-host drain and local unsent-work preservation on quit (`#1443`).
+
+use std::time::Duration;
 
 use gpui::{AsyncApp, Context, Entity};
 use tokio::task::JoinHandle;
@@ -6,6 +8,9 @@ use tokio::task::JoinHandle;
 use crate::state::WorkbenchState;
 
 type ChatText = (String, String);
+
+/// Total upper bound spent waiting for in-flight remote work across ALL peers on quit (`#1443`).
+const TOTAL_QUIT_REMOTE_BUDGET: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 pub(in crate::state) struct Quitting {
@@ -46,16 +51,47 @@ impl WorkbenchState {
         }
     }
 
+    /// Awaits all in-flight remote quit tasks CONCURRENTLY under one bounded budget (`#1443`).
+    /// Any task that fails or misses the deadline preserves its unsent text locally, and all
+    /// coalesced local durable writers are flushed before returning.
     pub(crate) async fn finish_last_work(state: &Entity<Self>, cx: &mut AsyncApp) {
-        let last_work = state.update(cx, |state, _| {
-            std::mem::take(&mut state.async_refresh.quitting.last_work)
+        let (last_work, runtime) = state.update(cx, |state, _| {
+            (
+                std::mem::take(&mut state.async_refresh.quitting.last_work),
+                state.runtime.clone(),
+            )
         });
-        let mut unsent = Vec::new();
-        for (done, text) in last_work {
-            if !done.await.unwrap_or(false) {
-                unsent.extend(text);
-            }
-        }
-        state.update(cx, |state, _| state.keep_texts(unsent.into_iter()));
+        let unsent = if last_work.is_empty() {
+            Vec::new()
+        } else {
+            let tokio = runtime.tokio_handle();
+            tokio
+                .spawn(async move {
+                    let mut remaining: Vec<Option<ChatText>> =
+                        last_work.iter().map(|(_, text)| text.clone()).collect();
+                    let mut set = tokio::task::JoinSet::new();
+                    for (idx, (done, _)) in last_work.into_iter().enumerate() {
+                        set.spawn(async move { (idx, done.await.unwrap_or(false)) });
+                    }
+                    let _ = tokio::time::timeout(TOTAL_QUIT_REMOTE_BUDGET, async {
+                        while let Some(res) = set.join_next().await {
+                            if let Ok((idx, true)) = res
+                                && let Some(slot) = remaining.get_mut(idx)
+                            {
+                                *slot = None;
+                            }
+                        }
+                    })
+                    .await;
+                    set.abort_all();
+                    remaining.into_iter().flatten().collect::<Vec<ChatText>>()
+                })
+                .await
+                .unwrap_or_default()
+        };
+        state.update(cx, |state, _| {
+            state.keep_texts(unsent.into_iter());
+            state.runtime.flush_durable_writers();
+        });
     }
 }

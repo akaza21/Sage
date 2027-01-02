@@ -29,12 +29,12 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
+    AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
     IntoElement, Pixels, Point, Render, Subscription, Task, Window,
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use sage_domain::chat::WorkbenchWindowMode;
-use sage_host_protocol::id::{HostId, HostScoped};
+use sage_host_protocol::id::HostScoped;
 
 use crate::popover::BoundsCell;
 use crate::state::{RightPaneLens, WorkbenchState};
@@ -315,11 +315,14 @@ impl TerminalDock {
                 .remove(&HostScoped::new(active_host, removed.clone()));
             self.reap_project_sessions(active_host, &removed, &runtime);
         }
+        self.reap_disconnected_remote_hosts(&runtime);
+        let mut had_pending_command = false;
         if self.state.read(cx).pending_terminal_command.is_some() {
             let pending = self
                 .state
                 .update(cx, |state, _| state.pending_terminal_command.take());
             if let Some(pending) = pending {
+                had_pending_command = true;
                 self.run_command(&pending.command, cx);
             }
         }
@@ -339,41 +342,17 @@ impl TerminalDock {
         if !visible || mode == WorkbenchWindowMode::Agent {
             self.output_feed = None;
         }
-        if !visible && self.was_visible {
+        let prev_visible = self.was_visible;
+        if !visible && prev_visible {
             self.pending_focus = false;
             self.close_popups();
             self.find_matches.clear();
         }
         self.was_visible = visible;
         self.sync_problems_active(cx);
-        cx.notify();
-    }
-
-    fn terminal_on_top(&self, cx: &App) -> bool {
-        self.active_panel_tab == BottomPanelTab::Terminal
-            || self.state.read(cx).window_mode == WorkbenchWindowMode::Agent
-    }
-
-    fn active_host_id(&self) -> HostId {
-        self.project_authority.active_host_id()
-    }
-
-    fn active_project_key(&self) -> String {
-        self.project_authority.active_project_key()
-    }
-
-    fn active_shell_is_starting(&self) -> bool {
-        let tab_id = self.active_tab_id();
-        tab_id.is_some_and(|tab_id| self.registry.is_starting(tab_id))
-    }
-
-    fn active_tab(&self) -> Option<&TerminalTab> {
-        self.sessions.get(&self.active_tab_id()?)
-    }
-
-    fn active_tab_mut(&mut self) -> Option<&mut TerminalTab> {
-        let id = self.active_tab_id()?;
-        self.sessions.get_mut(&id)
+        if visible || prev_visible || project_switched || had_pending_command {
+            cx.notify();
+        }
     }
 }
 

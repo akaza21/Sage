@@ -2,10 +2,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{App, Context, Entity, RenderImage, WeakEntity, Window};
+use sage_workbench_store::content_sha256_hex;
 
 use crate::agent::chat_pane::selectable_md::{SelectionCapture, SelectionScope};
 use sage_gpui_core::artifact_types::ChatArtifact;
-pub use sage_gpui_core::artifacts::extract_older_turn_artifacts;
+pub use sage_gpui_core::artifacts::{extract_older_turn_artifacts, load_db_artifact_summaries};
 use sage_gpui_core::browser::SandboxSelection;
 use sage_gpui_core::image_helpers::drop_render_image;
 use sage_gpui_core::state::{PendingArtifactFocus, WorkbenchState};
@@ -80,7 +81,7 @@ impl AgentRightPane {
 
     pub(super) fn consume_pending_artifact_focus(
         &mut self,
-        artifacts: &[ChatArtifact],
+        artifacts: &[Arc<ChatArtifact>],
         cx: &mut Context<Self>,
     ) {
         let found = {
@@ -88,12 +89,22 @@ impl AgentRightPane {
             let Some(focus) = s.pending_focus_artifact.as_ref() else {
                 return;
             };
+            let source_sha = match focus {
+                PendingArtifactFocus::DiagramSource(source) if !source.trim().is_empty() => {
+                    Some(content_sha256_hex(source.trim().as_bytes()))
+                }
+                _ => None,
+            };
             let hit = artifacts.iter().find(|art| match focus {
                 PendingArtifactFocus::All => false,
                 PendingArtifactFocus::Id(id) => art.id == *id,
                 PendingArtifactFocus::DiagramSource(source) => {
                     let source = source.trim();
-                    !source.is_empty() && art.markdown.trim() == source
+                    !source.is_empty()
+                        && ((!art.markdown.is_empty() && art.markdown.trim() == source)
+                            || source_sha
+                                .as_deref()
+                                .is_some_and(|sha| art.content_sha256() == Some(sha)))
                 }
             });
             let shows_all = *focus == PendingArtifactFocus::All;

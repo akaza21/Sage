@@ -39,7 +39,7 @@ mod live_routes;
 mod lost_children;
 mod page_bytes;
 pub(crate) use live_lanes::ChatRuntimeRelease;
-pub use live_lanes::{LIVE_RUNTIME_LANES, explicit_close_deadline};
+pub use live_lanes::{AcpResourceStats, LIVE_RUNTIME_LANES, explicit_close_deadline};
 mod permission;
 mod session;
 pub use chat_fork::ChatForkError;
@@ -57,6 +57,7 @@ mod harness_access;
 pub(crate) use harness_access::HarnessTurnAccess;
 mod native_import;
 mod native_read;
+pub(crate) mod probe_gate;
 mod project_switch;
 pub use child_transcript::{ChildTranscriptRead, ChildTranscriptReadError};
 pub use native_import::{ImportLister, ImportedHistory, ListedSessions};
@@ -78,6 +79,7 @@ pub use session_error::{CodexSessionError, SessionDispatchError};
 mod host;
 pub(crate) mod project_roots;
 mod shutdown;
+pub use shutdown::AcpShutdownReport;
 pub(crate) mod standard_auth;
 #[cfg(any(test, feature = "test-support"))]
 mod test_hooks;
@@ -135,6 +137,8 @@ pub struct AcpService {
     codex_shared_hosts: Arc<codex_live::CodexSharedHostPool>,
     live_trees: Arc<sage_acp_core::TreeCapacityPool>,
     quota_changed: usage::QuotaChangedSlot,
+    quota_probes: Arc<probe_gate::ProbeCoordinator<sage_acp_protocol::usage::UsageProbeOutcome>>,
+    terminal_port: Mutex<Option<Arc<sage_terminal::TerminalSessionPort>>>,
     #[cfg(any(debug_assertions, feature = "diagnostics"))]
     codex_runtime_identity: Arc<CodexRuntimeIdentityLedger>,
     #[cfg(test)]

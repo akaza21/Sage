@@ -317,11 +317,12 @@ pub(super) fn spawn_contained(
         } else {
             Stdio::null()
         });
-    let mut child = sage_process::spawn::spawn_suspended_std(&mut command).ok()?;
+    let child = sage_process::spawn::spawn_suspended_std(&mut command).ok()?;
     #[cfg(windows)]
     let tree = match ProcessTree::contain_blocking(&child) {
         Ok(tree) => tree,
         Err(_) => {
+            let mut child = child;
             let _ = child.kill();
             let _ = child.wait();
             return None;

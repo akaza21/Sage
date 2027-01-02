@@ -1,10 +1,11 @@
-//! ACP chat page reads, prompt dispatch, and send cancellation.
+//! ACP chat page reads, incremental measured refreshes (`#1410`), prompt dispatch,
+//! and send cancellation.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
-use sage_acp_store::{AcpChatPage, TurnPageCursor};
+use sage_acp_store::{AcpChatPage, MeasuredChatPage, PageSizeCache, TurnPageCursor};
 use sage_core::error::AppResult;
 use sage_host_protocol::event::HostEvent;
 
@@ -13,6 +14,52 @@ use crate::engine_state_types::TrackedSend;
 use crate::local_engine::LocalHostEngine;
 
 pub use crate::engine_dto_types::{ChatTurn, SaveFirst, SendPromptRequest, SteerTurnRequest};
+
+pub(crate) struct RawMeasuredChatPage {
+    pub(crate) measured: MeasuredChatPage,
+    pub(crate) raw_turn_count: usize,
+    pub(crate) raw_session_count: usize,
+}
+
+impl RawMeasuredChatPage {
+    /// Restores the page back to its exact pre-`finish_loaded_page` store shape
+    /// (clearing enriched `turns[0].access_mode` and dropping appended inherited fork turns)
+    /// so `history_refresh` can reuse 100% of unaffected settled turns without cloning (`#1410`).
+    pub(crate) fn into_raw_predecessor(mut self) -> MeasuredChatPage {
+        if self.measured.page.turns.as_slice().len() > self.raw_turn_count {
+            let own: Vec<_> = self
+                .measured
+                .page
+                .turns
+                .as_slice()
+                .iter()
+                .take(self.raw_turn_count)
+                .cloned()
+                .collect();
+            if let Ok(bounded) = sage_acp_protocol::contract::BoundedVec::new("turns", own) {
+                self.measured.page.turns = bounded;
+            }
+        }
+        if self.measured.page.sessions.as_slice().len() > self.raw_session_count {
+            let own: Vec<_> = self
+                .measured
+                .page
+                .sessions
+                .as_slice()
+                .iter()
+                .take(self.raw_session_count)
+                .cloned()
+                .collect();
+            if let Ok(bounded) = sage_acp_protocol::contract::BoundedVec::new("sessions", own) {
+                self.measured.page.sessions = bounded;
+            }
+        }
+        if let Some(latest) = self.measured.page.turns.as_mut_slice().first_mut() {
+            latest.access_mode = None;
+        }
+        self.measured
+    }
+}
 
 pub fn diff_line(
     change: similar::Change<&str>,
@@ -75,7 +122,7 @@ impl LocalHostEngine {
         project_id: &str,
         chat_id: &str,
         cursor: Option<TurnPageCursor>,
-    ) -> AppResult<sage_acp_store::MeasuredChatPage> {
+    ) -> AppResult<MeasuredChatPage> {
         let project = SageProjectId::parse(project_id).map_err(invalid)?;
         let chat = SageChatId::parse(chat_id).map_err(invalid)?;
         let mut measured = self
@@ -83,7 +130,11 @@ impl LocalHostEngine {
             .acp
             .load_chat_page_measured(project.clone(), chat, cursor)
             .map_err(invalid)?;
+        let before_turns = measured.page.turns.as_slice().len();
         self.finish_loaded_page(&project, &mut measured.page);
+        if measured.page.turns.as_slice().len() != before_turns {
+            let _ = measured.remeasure_turns();
+        }
         Ok(measured)
     }
 
@@ -92,8 +143,8 @@ impl LocalHostEngine {
         project_id: &str,
         chat_id: &str,
         prev: &AcpChatPage,
-        prev_sizes: &sage_acp_store::PageSizeCache,
-    ) -> AppResult<sage_acp_store::MeasuredChatPage> {
+        prev_sizes: &PageSizeCache,
+    ) -> AppResult<MeasuredChatPage> {
         let project = SageProjectId::parse(project_id).map_err(invalid)?;
         let chat = SageChatId::parse(chat_id).map_err(invalid)?;
         let mut measured = self
@@ -101,8 +152,58 @@ impl LocalHostEngine {
             .acp
             .refresh_chat_page_measured(project.clone(), chat, prev, prev_sizes)
             .map_err(invalid)?;
+        let before_turns = measured.page.turns.as_slice().len();
         self.finish_loaded_page(&project, &mut measured.page);
+        if measured.page.turns.as_slice().len() != before_turns {
+            let _ = measured.remeasure_turns();
+        }
         Ok(measured)
+    }
+
+    pub(crate) fn load_chat_page_measured_for_remote(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+    ) -> AppResult<RawMeasuredChatPage> {
+        let project = SageProjectId::parse(project_id).map_err(invalid)?;
+        let chat = SageChatId::parse(chat_id).map_err(invalid)?;
+        let mut measured = self
+            .inner
+            .acp
+            .load_chat_page_measured(project.clone(), chat, None)
+            .map_err(invalid)?;
+        let raw_turn_count = measured.page.turns.as_slice().len();
+        let raw_session_count = measured.page.sessions.as_slice().len();
+        self.finish_loaded_page(&project, &mut measured.page);
+        Ok(RawMeasuredChatPage {
+            measured,
+            raw_turn_count,
+            raw_session_count,
+        })
+    }
+
+    pub(crate) fn refresh_chat_page_measured_for_remote(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        prev: &AcpChatPage,
+        prev_sizes: &PageSizeCache,
+    ) -> AppResult<RawMeasuredChatPage> {
+        let project = SageProjectId::parse(project_id).map_err(invalid)?;
+        let chat = SageChatId::parse(chat_id).map_err(invalid)?;
+        let mut measured = self
+            .inner
+            .acp
+            .refresh_chat_page_measured(project.clone(), chat, prev, prev_sizes)
+            .map_err(invalid)?;
+        let raw_turn_count = measured.page.turns.as_slice().len();
+        let raw_session_count = measured.page.sessions.as_slice().len();
+        self.finish_loaded_page(&project, &mut measured.page);
+        Ok(RawMeasuredChatPage {
+            measured,
+            raw_turn_count,
+            raw_session_count,
+        })
     }
 
     fn finish_loaded_page(&self, project: &SageProjectId, page: &mut AcpChatPage) {

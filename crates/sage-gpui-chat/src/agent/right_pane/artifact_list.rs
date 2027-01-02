@@ -51,7 +51,7 @@ pub(super) fn artifact_badge(art: &ChatArtifact, p: &SagePalette) -> Option<Div>
 
 pub(super) fn render_artifact_list(
     pane: &AgentRightPane,
-    artifacts: &[ChatArtifact],
+    artifacts: &[std::sync::Arc<ChatArtifact>],
     selected_id: &str,
     chat_id: &str,
     p: &SagePalette,

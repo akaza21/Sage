@@ -34,9 +34,11 @@ pub(super) fn map_host_event_to_backend(event: HostEvent) -> Option<BackendEvent
         HostEvent::ArtifactsChanged {
             project_id,
             chat_id,
+            artifact_id,
         } => Some(BackendEvent::ArtifactsChanged {
             project_id,
             chat_id,
+            artifact_id,
         }),
         HostEvent::ArtifactsNotice(notice) => Some(BackendEvent::ArtifactsNotice(
             wire_to_artifacts_notice(notice),
@@ -271,5 +273,33 @@ impl crate::state::WorkbenchState {
         for iid in self.runtime.connected_remote_host_ids() {
             self.resync_single_host(sage_host_protocol::id::HostId::Remote(iid), cx);
         }
+    }
+
+    pub(in crate::state) fn refresh_background_local_open_requests(
+        &self,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let rt = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let loaded = cx
+                .background_executor()
+                .spawn(
+                    async move { rt.open_requests_for_host(sage_host_protocol::id::HostId::Local) },
+                )
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                if s.active_host_id() != sage_host_protocol::id::HostId::Local
+                    && let Ok(reqs) = loaded
+                {
+                    s.apply_background_local_open_requests(reqs);
+                    s.async_refresh
+                        .threads
+                        .host_changed(sage_host_protocol::id::HostId::Local);
+                    s.ensure_thread_list(cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 }

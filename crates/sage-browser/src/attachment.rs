@@ -101,6 +101,10 @@ impl AttachmentLease {
         self.state.last_session.lock().ok()?.clone()
     }
 
+    pub(super) fn has_live_authority(&self) -> bool {
+        self.state.authority.lock().is_ok_and(|slot| slot.is_some())
+    }
+
     fn stop(&self) {
         self.stop_retired();
         let slot = self.state.authority.lock();

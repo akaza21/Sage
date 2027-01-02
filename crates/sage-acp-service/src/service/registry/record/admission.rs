@@ -208,6 +208,35 @@ impl BindingRecord {
             }),
         }
     }
+
+    pub(crate) fn probe_identity_tag(&self) -> String {
+        match &self.admission {
+            Admission::Codex(admission) => admission.admitted().map_or_else(
+                || "unadmitted".to_owned(),
+                |b| format!("{}:{}", b.binding_digest_hex(), b.harness_version()),
+            ),
+            Admission::ClaudeSdk(admission) => admission.admitted().map_or_else(
+                || "unadmitted".to_owned(),
+                |b| format!("{}:{}", b.binding_digest_hex(), b.harness_version()),
+            ),
+            Admission::OpenCode(admission) => admission.admitted().map_or_else(
+                || "unadmitted".to_owned(),
+                |b| format!("{}:{}", b.binding_digest_hex(), b.harness_version()),
+            ),
+            Admission::Antigravity(admission) => admission.admitted().map_or_else(
+                || "unadmitted".to_owned(),
+                |b| format!("{}:{}", b.binding_digest_hex(), b.harness_version()),
+            ),
+            Admission::CustomAcp(admission) => admission.admitted().map_or_else(
+                || "unadmitted".to_owned(),
+                |b| format!("{}:{}", b.binding_digest_hex(), b.harness_version()),
+            ),
+            Admission::PiNative(admission) => admission.admitted().map_or_else(
+                || "unadmitted".to_owned(),
+                |b| format!("{}:{}", b.binding_digest_hex(), b.harness_version()),
+            ),
+        }
+    }
 }
 
 fn standard_acp<S: StandardAcpBindingSource + 'static>(

@@ -128,6 +128,12 @@ pub(super) fn map_store_error(error: DelegationStoreError) -> DelegationError {
             DelegationErrorCode::CapLifetime,
             Some(json!({ "limit": limit, "total": total })),
         ),
+        DelegationStoreError::StorageCapacity {
+            resource, limit, ..
+        } => (
+            DelegationErrorCode::CapLifetime,
+            Some(json!({ "resource": resource, "limit": limit })),
+        ),
         DelegationStoreError::WriterBusy => (DelegationErrorCode::WriterBusy, None),
         DelegationStoreError::WorktreeUnavailable => {
             (DelegationErrorCode::WorktreeUnavailable, None)

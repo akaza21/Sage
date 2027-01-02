@@ -1,23 +1,23 @@
 use std::{fs, path::Path};
 
 use rusqlite::Connection;
-use sage_core::error::AppResult;
+use sage_core::{error::AppResult, limits::LIMITS};
 use sage_db::{error::SqliteResultExt, query::Query};
 
 use super::{exists, fingerprint::SchemaClass, invalid, limit, paths::with_suffix};
 
-pub(super) const ITEM_BYTES: usize = 262_144;
-pub(super) const ITEMS_PER_TURN: usize = 256;
-pub(super) const BYTES_PER_TURN: usize = 4_194_304;
-pub(super) const MANIFEST_BYTES: u64 = 65_536;
-pub(super) const LIVE_SQLITE_BYTES: u64 = 1_073_741_824;
-pub(super) const TEMP_SQLITE_BYTES: u64 = 1_073_741_824;
-pub(super) const WAL_HARD_BYTES: u64 = 33_554_432;
-pub(super) const JOURNAL_BYTES: u64 = 8_388_608;
-pub(super) const SIDE_FILES_BYTES: u64 = 1_048_576;
-pub(super) const MIGRATION_FREE_BYTES: u64 = 2_254_857_831;
+pub(super) const ITEM_BYTES: usize = LIMITS.wire.normalized_item_bytes as usize;
+pub(super) const ITEMS_PER_TURN: usize = LIMITS.migration.legacy_items_per_turn as usize;
+pub(super) const BYTES_PER_TURN: usize = LIMITS.migration.legacy_bytes_per_turn as usize;
+pub(super) const MANIFEST_BYTES: u64 = LIMITS.migration.manifest_bytes_each;
+pub(super) const LIVE_SQLITE_BYTES: u64 = LIMITS.migration.live_sqlite_bytes;
+pub(super) const TEMP_SQLITE_BYTES: u64 = LIMITS.migration.backup_or_temporary_bytes;
+pub(super) const WAL_HARD_BYTES: u64 = LIMITS.migration.wal_hard_stop_bytes;
+pub(super) const JOURNAL_BYTES: u64 = LIMITS.migration.journal_size_limit_bytes;
+pub(super) const SIDE_FILES_BYTES: u64 = LIMITS.migration.shm_and_manifest_bytes;
+pub(super) const MIGRATION_FREE_BYTES: u64 = LIMITS.migration.migration_free_bytes;
 
-const SESSION_PAYLOAD_BYTES: i64 = 67_108_864;
+const SESSION_PAYLOAD_BYTES: i64 = LIMITS.migration.legacy_payload_bytes_per_session as i64;
 
 #[derive(Clone, Copy)]
 pub(super) struct RowLimit {
@@ -50,15 +50,45 @@ const fn rows(
 
 pub(super) const LEGACY_LIMITS: LegacyLimits = LegacyLimits {
     tables: [
-        rows("projects", 64, None, 64),
-        rows("project_roots", 512, Some("project_id"), 8),
-        rows("workbench_tabs", 4_096, Some("project_id"), 64),
-        rows("editor_buffers", 1_024, Some("project_id"), 16),
-        rows("agent_sessions", 4_096, Some("chat_tab_id"), 32),
-        rows("session_events", 50_000, Some("session_id"), 5_000),
+        rows(
+            "projects",
+            LIMITS.migration.legacy_projects as i64,
+            None,
+            LIMITS.migration.legacy_projects as i64,
+        ),
+        rows(
+            "project_roots",
+            LIMITS.migration.legacy_roots as i64,
+            Some("project_id"),
+            LIMITS.migration.legacy_roots_per_project as i64,
+        ),
+        rows(
+            "workbench_tabs",
+            LIMITS.migration.legacy_tabs as i64,
+            Some("project_id"),
+            LIMITS.migration.legacy_tabs_per_project as i64,
+        ),
+        rows(
+            "editor_buffers",
+            LIMITS.migration.legacy_buffers as i64,
+            Some("project_id"),
+            LIMITS.migration.legacy_buffers_per_project as i64,
+        ),
+        rows(
+            "agent_sessions",
+            LIMITS.migration.legacy_sessions as i64,
+            Some("chat_tab_id"),
+            LIMITS.migration.legacy_sessions_per_chat as i64,
+        ),
+        rows(
+            "session_events",
+            LIMITS.migration.legacy_events as i64,
+            Some("session_id"),
+            LIMITS.migration.legacy_events_per_session as i64,
+        ),
     ],
-    session_metadata_bytes: 16_777_216,
-    payload_bytes: 268_435_456,
+    session_metadata_bytes: LIMITS.migration.legacy_session_metadata_bytes as i64,
+    payload_bytes: LIMITS.migration.legacy_payload_bytes_global as i64,
 };
 
 pub(super) fn preflight_original_schema(

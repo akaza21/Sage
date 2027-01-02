@@ -16,10 +16,11 @@ mod turn_undo;
 
 pub use artifacts_mcp::{
     ARTIFACTS_MCP_BRIDGE_ARG, ARTIFACTS_MCP_SERVER_NAME, ArtifactChange, ArtifactsMcpPort,
-    ArtifactsMcpServer, ArtifactsMcpTcpHost, ArtifactsNotice, ArtifactsNoticeSink,
-    CreateArtifactArgs, PatchArtifactArgs, ProjectRootsResolver, PublishFileArtifactArgs,
-    ReadArtifactArgs, SavedArtifact, StoreArtifactsPort, UpdateArtifactArgs, artifacts_mcp_tools,
-    run_artifacts_mcp_bridge_if_requested, validate_artifact_payload,
+    ArtifactsMcpServer, ArtifactsMcpStopHandle, ArtifactsMcpTcpHost, ArtifactsNotice,
+    ArtifactsNoticeSink, CreateArtifactArgs, PatchArtifactArgs, ProjectRootsResolver,
+    PublishFileArtifactArgs, ReadArtifactArgs, SavedArtifact, StoreArtifactsPort,
+    UpdateArtifactArgs, artifacts_mcp_tools, run_artifacts_mcp_bridge_if_requested,
+    validate_artifact_payload,
 };
 pub use attached_context::{
     AttachedContext, AttachedContextError, AttachedContexts, BrowserElementRefusal,
@@ -63,6 +64,7 @@ pub use ipc::{
     CodexAuthPhase, CodexAuthResponse, CodexAuthScope, CodexDiscoveryAccount,
     CodexDiscoveryResponse, GetCodexDiscoveryRequest,
 };
+pub use mcp_tcp::{McpTransportStats, mcp_transport_stats};
 pub use prompt_mentions::{MentionRoot, mention_tokens, resolve as resolve_mentions};
 pub use sage_binding_acp::configure_antigravity_models_cache_path;
 #[cfg(any(test, feature = "test-support"))]
@@ -80,6 +82,10 @@ pub use service::browser_permission::{
     is_browser_request_kind,
 };
 pub use service::file_rewind::FileRewindPreview;
+pub use service::probe_gate::{
+    DEFAULT_PROBE_CACHE_TTL, DEFAULT_QUOTA_FRESHNESS_TTL, HarnessProbeKey, MAX_SPECULATIVE_PROBES,
+    ProbeCoordinator, ProbeCoordinatorStats, ProbeKind, ProbePriority, order_prewarm_targets,
+};
 pub use service::project_roots::ProjectRoots;
 pub use service::registry::access::{bound_access_modes, governs_session_modes, lists_mode};
 pub use service::registry::{
@@ -103,14 +109,14 @@ pub use service::standard_auth::{
 };
 pub use service::usage_probe::{QuotaProbeTrigger, should_probe_harness_quota};
 pub use service::{
-    AcpHost, AcpHostError, AcpService, ChatForkError, ChildTranscriptRead,
-    ChildTranscriptReadError, CodexAdmissionRefusal, CodexApiKey, CodexAuthAction,
-    CodexAuthManager, CodexAuthWindow, CodexDiscoveryManager, CodexDiscoveryWindow,
-    CodexLaunchSetupError, CodexRunError, CodexSessionError, CustomExecutableRefusal, HostFuture,
-    ImportLister, ImportedHistory, LIVE_RUNTIME_LANES, ListedSessions, McpListenerGuard,
-    NativeReadError, PermissionDecisionIntent, PermissionDecisionResponse, PreparedCodexAuth,
-    PreparedCodexDiscovery, QueueError, ServiceHostConfig, SessionDispatchError,
-    explicit_close_deadline,
+    AcpHost, AcpHostError, AcpResourceStats, AcpService, AcpShutdownReport, ChatForkError,
+    ChildTranscriptRead, ChildTranscriptReadError, CodexAdmissionRefusal, CodexApiKey,
+    CodexAuthAction, CodexAuthManager, CodexAuthWindow, CodexDiscoveryManager,
+    CodexDiscoveryWindow, CodexLaunchSetupError, CodexRunError, CodexSessionError,
+    CustomExecutableRefusal, HostFuture, ImportLister, ImportedHistory, LIVE_RUNTIME_LANES,
+    ListedSessions, McpListenerGuard, NativeReadError, PermissionDecisionIntent,
+    PermissionDecisionResponse, PreparedCodexAuth, PreparedCodexDiscovery, QueueError,
+    ServiceHostConfig, SessionDispatchError, explicit_close_deadline,
 };
 pub use transcript_quote::{QuoteKind, TranscriptQuoteContext};
 

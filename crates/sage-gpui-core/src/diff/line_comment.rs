@@ -6,7 +6,10 @@ use std::time::{Duration, Instant};
 use sage_domain::editor::{DiffLine, FileDiff};
 use similar::{Algorithm, DiffOp, capture_diff_slices_deadline};
 
+use std::sync::Arc;
+
 use super::diff_model::{DiffSide, PreparedDiff, PreparedDiffRow};
+use super::diff_patch::PreparedPatch;
 
 const LINES_AROUND: usize = 2;
 const FOLLOW_TIME_LIMIT: Duration = Duration::from_millis(20);
@@ -39,7 +42,7 @@ pub struct LineComment {
     side: DiffSide,
     code: String,
     seen: String,
-    last_diff: Option<FileDiff>,
+    last_diff: Option<Arc<PreparedPatch>>,
     followed: bool,
 }
 
@@ -111,9 +114,11 @@ impl LineComment {
     }
 
     /// Finds the commented line of `old` in `new`. A line that is gone leaves the comment where
-    /// it stood.
-    pub fn follow(&mut self, old: Option<FileDiff>, new: Option<&FileDiff>) {
-        let old = old.filter(has_lines).or_else(|| self.last_diff.take());
+    /// it stood. Zero-clone over `Arc<PreparedPatch>`.
+    pub fn follow_patch(&mut self, old: Option<Arc<PreparedPatch>>, new: Option<&FileDiff>) {
+        let old = old
+            .filter(|patch| has_lines(patch.file_diff()))
+            .or_else(|| self.last_diff.take());
         let Some(old) = old else {
             return;
         };
@@ -123,7 +128,7 @@ impl LineComment {
             self.last_diff = Some(old);
             return;
         };
-        let before = lines_of(self.side, &old);
+        let before = lines_of(self.side, old.file_diff());
         let at = |line: &&DiffLine| number_on(self.side, line) == Some(self.line);
         let Some(index) = before.iter().position(at) else {
             return;

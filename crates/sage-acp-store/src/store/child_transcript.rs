@@ -8,14 +8,18 @@ use sage_acp_protocol::scheduler::RuntimeOwner;
 
 use sage_acp_protocol::codex_protocol::{ChildTranscriptSnapshot, MAX_SNAPSHOT_BYTES};
 
+mod binding;
+pub(crate) mod incremental;
+mod incremental_write;
 pub(crate) mod live;
 pub(crate) mod merge;
 pub(crate) mod settled;
+mod turn_status;
+use binding::validate_bounds;
 pub(crate) use live::persist_live_item_in;
-pub(crate) use live::persist_turn_status_in;
-use live::validate_bounds;
 use merge::merge_snapshots;
 pub(crate) use settled::project_settled_children;
+pub(crate) use turn_status::persist_turn_status_in;
 
 const MAX_TRANSCRIPTS: i64 = 128;
 
@@ -89,7 +93,9 @@ pub fn persist_snapshot(
     {
         return Err(ChildTranscriptStoreError::Stale);
     }
-    let mut connection = database.connection();
+    let mut connection = database.write_connection().map_err(|_| {
+        ChildTranscriptStoreError::Projection(StoreError::Corrupt("storage recovery required"))
+    })?;
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     verify_current_binding(&transaction, scope)?;
     let merged = match load_snapshot_in(&transaction, scope)? {
@@ -97,7 +103,7 @@ pub fn persist_snapshot(
         None => snapshot.clone(),
     };
     validate_bounds(&merged)?;
-    write_snapshot_in(&transaction, scope, &merged, now_millis, false)?;
+    incremental_write::write_full_normalized(&transaction, scope, &merged, now_millis, false)?;
     let published = match settled::snapshot_state(&merged) {
         Some(observed) => {
             settled::record_child_state(&transaction, scope, &merged, observed, now_millis)
@@ -130,53 +136,9 @@ pub fn child_projection_epoch(
     Ok(u64::try_from(epoch).unwrap_or(0))
 }
 
-fn write_snapshot_in(
-    transaction: &rusqlite::Transaction<'_>,
-    scope: &ChildTranscriptScope,
-    snapshot: &ChildTranscriptSnapshot,
-    now_millis: i64,
-    advance_epoch: bool,
-) -> Result<(), ChildTranscriptStoreError> {
-    let current = child_projection_epoch(
-        transaction,
-        scope.owner.project_id.as_str(),
-        scope.owner.chat_id.as_str(),
-    )? as i64;
-    let stamp = if advance_epoch {
-        now_millis.max(current.saturating_add(1))
-    } else {
-        current
-    };
-    let encoded =
-        serde_json::to_string(snapshot).map_err(|_| ChildTranscriptStoreError::Corrupt)?;
-    if encoded.len() > MAX_SNAPSHOT_BYTES - 64 {
-        return Err(ChildTranscriptStoreError::Capacity);
-    }
-    make_room(transaction, scope)?;
-    transaction.execute(
-        "INSERT INTO acp_child_thread_transcripts
-         (native_child_thread_id,project_id,chat_id,session_id,runtime_epoch,parent_thread_id,
-          snapshot_json,snapshot_bytes,updated_at)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)
-         ON CONFLICT(native_child_thread_id) DO UPDATE SET
-           snapshot_json=excluded.snapshot_json,snapshot_bytes=excluded.snapshot_bytes,
-           updated_at=CASE WHEN ?10 THEN excluded.updated_at ELSE updated_at END",
-        owner_params![
-            [scope.child_thread_id],
-            scope.owner,
-            scope.parent_thread_id,
-            encoded,
-            encoded.len() as i64,
-            stamp,
-            advance_epoch
-        ],
-    )?;
-    Ok(())
-}
-
 /// Drops the transcripts of the subagents that started first, ended ones before running ones,
 /// so that one more fits the run's limit.
-fn make_room(
+pub(super) fn make_room(
     transaction: &rusqlite::Transaction<'_>,
     scope: &ChildTranscriptScope,
 ) -> Result<(), rusqlite::Error> {
@@ -203,7 +165,7 @@ pub fn load_snapshot(
     database: &Database,
     scope: &ChildTranscriptScope,
 ) -> Result<Option<ChildTranscriptSnapshot>, ChildTranscriptStoreError> {
-    load_snapshot_in(&database.connection(), scope)
+    load_snapshot_in(&database.read_connection(), scope)
 }
 
 pub(super) fn load_snapshot_in(
@@ -211,16 +173,32 @@ pub(super) fn load_snapshot_in(
     scope: &ChildTranscriptScope,
 ) -> Result<Option<ChildTranscriptSnapshot>, ChildTranscriptStoreError> {
     verify_current_binding(connection, scope)?;
-    let encoded: Option<String> = connection.maybe(
-        "SELECT snapshot_json FROM acp_child_thread_transcripts
-             WHERE native_child_thread_id=?1 AND project_id=?2 AND chat_id=?3
-               AND session_id=?4 AND runtime_epoch=?5 AND parent_thread_id=?6",
+    let row: Option<(Option<String>, bool)> = connection.cached_maybe(
+        "SELECT CASE WHEN m.native_child_thread_id IS NULL THEN t.snapshot_json ELSE NULL END,
+                m.native_child_thread_id IS NOT NULL
+         FROM acp_child_thread_transcripts t
+         LEFT JOIN acp_child_thread_meta m
+           ON m.native_child_thread_id = t.native_child_thread_id
+         WHERE t.native_child_thread_id=?1 AND t.project_id=?2 AND t.chat_id=?3
+           AND t.session_id=?4 AND t.runtime_epoch=?5 AND t.parent_thread_id=?6",
         owner_params![[scope.child_thread_id], scope.owner, scope.parent_thread_id],
     )?;
-    encoded.map(decode_snapshot).transpose()
+    let Some((legacy_json, is_normalized)) = row else {
+        return Ok(None);
+    };
+    if is_normalized {
+        return incremental::load_normalized(
+            connection,
+            &scope.child_thread_id,
+            &scope.parent_thread_id,
+        );
+    }
+    legacy_json.map(decode_snapshot).transpose()
 }
 
-fn decode_snapshot(encoded: String) -> Result<ChildTranscriptSnapshot, ChildTranscriptStoreError> {
+pub(super) fn decode_snapshot(
+    encoded: String,
+) -> Result<ChildTranscriptSnapshot, ChildTranscriptStoreError> {
     if encoded.len() > MAX_SNAPSHOT_BYTES {
         return Err(ChildTranscriptStoreError::Corrupt);
     }
@@ -231,8 +209,13 @@ pub fn load_earlier_snapshot(
     database: &Database,
     scope: &ChildTranscriptScope,
 ) -> Result<Option<ChildTranscriptSnapshot>, ChildTranscriptStoreError> {
-    let encoded: Option<String> = database.connection().maybe(
-        "SELECT t.snapshot_json FROM acp_child_thread_transcripts t
+    let connection = database.read_connection();
+    let row: Option<(Option<String>, bool)> = connection.cached_maybe(
+        "SELECT CASE WHEN m.native_child_thread_id IS NULL THEN t.snapshot_json ELSE NULL END,
+                m.native_child_thread_id IS NOT NULL
+         FROM acp_child_thread_transcripts t
+         LEFT JOIN acp_child_thread_meta m
+           ON m.native_child_thread_id = t.native_child_thread_id
          JOIN acp_child_thread_bindings b ON b.native_child_thread_id=t.native_child_thread_id
          JOIN acp_child_thread_owners o ON o.native_child_thread_id=b.native_child_thread_id
          JOIN items i ON i.id=b.item_id
@@ -259,7 +242,15 @@ pub fn load_earlier_snapshot(
             scope.parent_thread_id
         ],
     )?;
-    let mut snapshot = encoded.map(decode_snapshot).transpose()?;
+    let mut snapshot = match row {
+        None => None,
+        Some((_, true)) => incremental::load_normalized(
+            &connection,
+            &scope.child_thread_id,
+            &scope.parent_thread_id,
+        )?,
+        Some((legacy_json, false)) => legacy_json.map(decode_snapshot).transpose()?,
+    };
     if let Some(snapshot) = &mut snapshot {
         settled::end_with_its_runtime(snapshot);
     }

@@ -87,37 +87,41 @@ impl ThreadsPage {
 
     pub(super) fn toggle_peek(
         &mut self,
-        thread_id: &str,
+        row_key: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let peeked = self.peeked(cx);
-        if peeked.is_some_and(|open| open.thread_id == thread_id) {
+        if peeked
+            .is_some_and(|open| self.table.row_key_for(open.host_id, &open.thread_id) == row_key)
+        {
             self.close_peek(window, cx);
         } else {
-            self.show_in_peek(thread_id, window, cx);
+            self.show_in_peek(row_key, window, cx);
         }
     }
 
     pub(super) fn show_in_peek(
         &mut self,
-        thread_id: &str,
+        row_key: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.take_keyboard(cx);
-        if let Some(index) = self.list.index_of(thread_id) {
+        if let Some(index) = self.list.index_of(row_key) {
             self.peek_at(self.table.items[index].thread(), window, cx);
         }
     }
 
     pub(super) fn peek_at(&mut self, thread: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let row = &self.table.threads[thread].row.thread;
+        let row = &self.table.threads[thread].row;
         let next = PeekedThread {
-            project_id: row.project_id.clone(),
-            thread_id: row.thread_id.clone(),
+            host_id: row.host_id,
+            project_id: row.thread.project_id.clone(),
+            thread_id: row.thread.thread_id.clone(),
         };
-        let Some(index) = self.list.index_of(&next.thread_id) else {
+        let row_key = self.table.row_key_for(next.host_id, &next.thread_id);
+        let Some(index) = self.list.index_of(&row_key) else {
             return;
         };
         let forward = index >= self.list.selected_index().unwrap_or(self.list.last_index);
@@ -149,8 +153,9 @@ impl ThreadsPage {
     }
 
     fn thread_beside_peek(&self, forward: bool, cx: &Context<Self>) -> Option<usize> {
-        let peeked = &self.peeked(cx)?.thread_id;
-        let at = self.list.index_of(peeked);
+        let peeked = self.peeked(cx)?;
+        let row_key = self.table.row_key_for(peeked.host_id, &peeked.thread_id);
+        let at = self.list.index_of(&row_key);
         if let (true, Some(at)) = (self.board.shown, at) {
             let thread = self.table.items[at].thread();
             return self.board.thread_beside(thread, forward);

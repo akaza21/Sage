@@ -1,15 +1,18 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{App, Entity, Subscription};
 use gpui_component::input::InputState;
 use sage_core::widget_spec::{
-    ChartPoint, ChartSeries, FilterMode, KpiAggregate, KpiCompute, MAX_ACTION_PROMPT_CHARS,
-    PartialWidgetPreview, TableFilterBinding, WidgetSpec, WidgetSpecError,
+    ChartKind, ChartSeries, FilterMode, KpiAggregate, KpiCompute, MAX_ACTION_PROMPT_CHARS,
+    PartialWidgetPreview, SharedTableData, TableFilterBinding, WidgetSpec, WidgetSpecError,
     parse_and_validate_widget, parse_partial_widget,
 };
 
+use super::chart_cache::CachedChartSnapshot;
+pub use super::format::parse_cell_num;
+pub(crate) use super::format::{format_compact_number, format_plain_number};
 use sage_gpui_core::popover::PopoverAnchor;
 use sage_gpui_core::state::WorkbenchState;
 
@@ -17,14 +20,25 @@ type CheckedSpec = Result<Arc<WidgetSpec>, WidgetSpecError>;
 
 pub(super) struct CachedTableView {
     pub(super) state_hash: u64,
-    pub(super) rows: Arc<Vec<Vec<String>>>,
-    pub(super) shown: Arc<Vec<usize>>,
+    pub(super) data: Arc<SharedTableData>,
+    pub(super) shown: Arc<[usize]>,
+}
+
+pub struct ChartQuery<'a> {
+    pub path: &'a str,
+    pub kind: ChartKind,
+    pub series: &'a [ChartSeries],
+    pub filter_key: Option<&'a str>,
+    pub toggle_key: Option<&'a str>,
+    pub scale_key: Option<&'a str>,
+    pub min_value_key: Option<&'a str>,
 }
 
 #[derive(Default)]
 pub struct WidgetLocalState {
     parsed: Option<(String, CheckedSpec)>,
     streaming_parsed: Option<(String, Option<Arc<PartialWidgetPreview>>)>,
+    pub(super) spec_rev: u64,
     pub(super) open_tabs: HashMap<String, usize>,
     pub(super) checked: HashMap<String, bool>,
     pub(super) sorted: HashMap<String, TableSort>,
@@ -34,22 +48,43 @@ pub struct WidgetLocalState {
     pub(super) open_select: Option<(String, PopoverAnchor)>,
     pub(super) search_inputs: HashMap<String, (Entity<InputState>, Subscription)>,
     pub(super) table_cache: RefCell<HashMap<String, CachedTableView>>,
+    pub(super) chart_cache: RefCell<HashMap<String, Arc<CachedChartSnapshot>>>,
+    pub(super) chart_builds: Cell<u64>,
+    pub(super) table_builds: Cell<u64>,
 }
 
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
-pub(super) struct TableSort {
-    pub(super) column: usize,
-    pub(super) ascending: bool,
+pub struct TableSort {
+    pub column: usize,
+    pub ascending: bool,
 }
 
 impl WidgetLocalState {
-    pub(super) fn spec_of(&mut self, json: &str) -> CheckedSpec {
+    pub fn spec_rev(&self) -> u64 {
+        self.spec_rev
+    }
+
+    pub fn chart_build_count(&self) -> u64 {
+        self.chart_builds.get()
+    }
+
+    pub fn table_build_count(&self) -> u64 {
+        self.table_builds.get()
+    }
+
+    pub fn spec_of(&mut self, json: &str) -> CheckedSpec {
         if let Some((_, spec)) = self.parsed.as_ref().filter(|(of, _)| of == json) {
             return spec.clone();
         }
+        let next_rev = self.spec_rev.wrapping_add(1);
+        let chart_builds = self.chart_builds.get();
+        let table_builds = self.table_builds.get();
         let spec = parse_and_validate_widget(json).map(Arc::new);
         *self = Self {
             parsed: Some((json.to_owned(), spec.clone())),
+            spec_rev: next_rev,
+            chart_builds: Cell::new(chart_builds),
+            table_builds: Cell::new(table_builds),
             ..Self::default()
         };
         spec
@@ -59,6 +94,7 @@ impl WidgetLocalState {
         if let Some((_, cached)) = self.streaming_parsed.as_ref().filter(|(of, _)| of == json) {
             return cached.clone();
         }
+        self.spec_rev = self.spec_rev.wrapping_add(1);
         let preview = parse_partial_widget(json).map(Arc::new);
         self.streaming_parsed = Some((json.to_owned(), preview.clone()));
         preview
@@ -161,77 +197,6 @@ impl WidgetLocalState {
         )
     }
 
-    pub fn filter_series(
-        &self,
-        series: &[ChartSeries],
-        filter_key: Option<&str>,
-        toggle_key: Option<&str>,
-        scale_key: Option<&str>,
-        min_value_key: Option<&str>,
-    ) -> Vec<ChartSeries> {
-        let filter = self.active_filter(filter_key);
-        let include_opt = self.active_toggle(toggle_key);
-        let scale = self.active_scale(scale_key);
-        let min_v = self.active_min(min_value_key);
-        let mut out = Vec::with_capacity(series.len());
-        for s in series {
-            if !include_opt && s.optional.unwrap_or(false) {
-                continue;
-            }
-            if let (Some(f), Some(g)) = (filter, s.group.as_deref())
-                && !g.eq_ignore_ascii_case(f)
-            {
-                continue;
-            }
-            let mut merged: Vec<ChartPoint> = Vec::new();
-            let mut by_label: HashMap<(String, Option<String>), usize> = HashMap::new();
-            let aggregate_groups = filter_key.is_some() && filter.is_none();
-            for pt in &s.data {
-                if !include_opt && pt.optional.unwrap_or(false) {
-                    continue;
-                }
-                if let (Some(f), Some(g)) = (filter, pt.group.as_deref())
-                    && !g.eq_ignore_ascii_case(f)
-                {
-                    continue;
-                }
-                let mut next = pt.clone();
-                next.value *= scale;
-                if let Some(v) = next.open.as_mut() {
-                    *v *= scale;
-                }
-                if let Some(v) = next.high.as_mut() {
-                    *v *= scale;
-                }
-                if let Some(v) = next.low.as_mut() {
-                    *v *= scale;
-                }
-                if let Some(v) = next.close.as_mut() {
-                    *v *= scale;
-                }
-                if min_v.is_some_and(|lo| next.value < lo && next.open.is_none()) {
-                    continue;
-                }
-                if aggregate_groups && pt.group.is_some() && pt.open.is_none() {
-                    let k = (next.label.clone(), next.target.clone());
-                    if let Some(&idx) = by_label.get(&k) {
-                        merged[idx].value += next.value;
-                    } else {
-                        by_label.insert(k, merged.len());
-                        merged.push(next);
-                    }
-                } else {
-                    merged.push(next);
-                }
-            }
-            out.push(ChartSeries {
-                data: merged,
-                ..s.clone()
-            });
-        }
-        out
-    }
-
     pub(super) fn filter_table_rows(
         &self,
         columns: &[String],
@@ -308,94 +273,6 @@ impl WidgetLocalState {
 pub(super) fn is_all_filter(val: &str) -> bool {
     let low = val.trim().to_ascii_lowercase();
     low.is_empty() || low == "all" || low.starts_with("all ")
-}
-
-pub fn parse_cell_num(cell: &str) -> Option<f64> {
-    let raw = cell.trim();
-    let (neg, rest) = if let Some(inner) = raw.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
-        (true, inner.trim())
-    } else if let Some(after) = raw.strip_prefix('-') {
-        (true, after.trim_start())
-    } else {
-        (false, raw.strip_prefix('+').map_or(raw, str::trim_start))
-    };
-    let s = rest.trim_start_matches(['$', '€', '£']);
-    if neg && s.starts_with(['-', '+']) {
-        return None;
-    }
-    let (neg, s) = match (neg, s.strip_prefix('-'), s.strip_prefix('+')) {
-        (false, Some(after), _) => (true, after.trim_start()),
-        (false, _, Some(after)) => (false, after.trim_start()),
-        _ => (neg, s),
-    };
-    let (mult, body) = if let Some(b) = s.strip_suffix('M') {
-        (1_000_000.0, b)
-    } else if let Some(b) = s.strip_suffix(['K', 'k']) {
-        (1_000.0, b)
-    } else {
-        (1.0, s.strip_suffix('%').unwrap_or(s))
-    };
-    let core = body.trim().replace(',', "");
-    let n = core.parse::<f64>().ok()?;
-    let val = if neg { -n.abs() } else { n } * mult;
-    (!core.is_empty() && val.is_finite()).then_some(val)
-}
-
-pub(crate) fn format_compact_number(v: f64, decimals: Option<u8>) -> String {
-    let abs = v.abs();
-    let (scaled, unit) = if abs >= 1_000_000_000.0 {
-        (v / 1_000_000_000.0, "B")
-    } else if abs >= 1_000_000.0 {
-        (v / 1_000_000.0, "M")
-    } else if abs >= 1_000.0 {
-        (v / 1_000.0, "K")
-    } else {
-        return match decimals {
-            Some(d) => format!("{v:.*}", usize::from(d)),
-            None => format_plain_number(v),
-        };
-    };
-    let d = usize::from(
-        decimals.unwrap_or(if (scaled - scaled.round()).abs() < 0.01 {
-            0
-        } else {
-            2
-        }),
-    );
-    let raw = format!("{scaled:.d$}");
-    let trimmed = if raw.contains('.') {
-        raw.trim_end_matches('0').trim_end_matches('.')
-    } else {
-        &raw
-    };
-    format!("{trimmed}{unit}")
-}
-
-pub(crate) fn format_plain_number(v: f64) -> String {
-    if (v - v.round()).abs() < 0.001 && v.abs() < 1e12 {
-        let n = v.round() as i64;
-        format_with_commas(n)
-    } else {
-        let s = format!("{v:.2}");
-        s.trim_end_matches('0').trim_end_matches('.').to_owned()
-    }
-}
-
-fn format_with_commas(n: i64) -> String {
-    let neg = n < 0;
-    let digits = n.unsigned_abs().to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3 + 1);
-    if neg {
-        out.push('-');
-    }
-    for (i, ch) in digits.chars().enumerate() {
-        let left = digits.len() - i;
-        if i > 0 && left.is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    out
 }
 
 pub(super) fn write_prompt_to_composer(state: &Entity<WorkbenchState>, prompt: &str, cx: &mut App) {

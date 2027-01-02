@@ -22,6 +22,9 @@ pub(crate) fn watch_pull_requests(
                 repo_state.refresh_chat_pull_requests(&chat_id);
             }
             PullRequestAction::AskForBranch => repo_state.refresh_branch_pull_requests(),
+            PullRequestAction::LoadBodyPreview { urls } => {
+                repo_state.ensure_pull_request_body_previews_for_urls(&urls);
+            }
         }
     }
     repo_state.pull_requests_snapshot()

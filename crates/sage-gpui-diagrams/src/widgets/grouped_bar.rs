@@ -1,6 +1,8 @@
 //! Native GPU grouped and stacked multi-series bar plot built directly on `gpui_component::plot`
 //! (`gpui_base::plot`), shared between Tier 1 Widgets v2 and CSV Quick Charts.
 
+use std::sync::Arc;
+
 use gpui::{
     AnyElement, App, Bounds, Corners, ElementId, Hsla, IntoElement, Pixels, Point, SharedString,
     Size, TextAlign, Window, point, px, rgb,
@@ -48,75 +50,40 @@ pub(crate) struct MultiBarGroup {
 
 pub(crate) struct GroupedBarPlot {
     id: ElementId,
-    groups: Vec<MultiBarGroup>,
-    series_names: Vec<SharedString>,
-    series_colors: Vec<Hsla>,
+    groups: Arc<[MultiBarGroup]>,
+    series_names: Arc<[SharedString]>,
+    series_colors: Arc<[Hsla]>,
     mode: BarMode,
+    domain: (f64, f64),
+    tick_labels: Vec<SharedString>,
     y_gap: f32,
 }
 
 impl GroupedBarPlot {
     pub(crate) fn new(
         id: impl Into<ElementId>,
-        groups: Vec<MultiBarGroup>,
-        series_names: Vec<SharedString>,
-        series_colors: Vec<Hsla>,
+        groups: Arc<[MultiBarGroup]>,
+        series_names: Arc<[SharedString]>,
+        series_colors: Arc<[Hsla]>,
         mode: BarMode,
     ) -> Self {
+        let domain = compute_bar_domain(&groups, mode);
+        let tick_labels = (0..VALUE_TICKS)
+            .map(|i| {
+                let v = domain.1 - (domain.1 - domain.0) * (i as f64 / (VALUE_TICKS - 1) as f64);
+                format_compact_number(v, Some(1)).into()
+            })
+            .collect();
         Self {
             id: id.into(),
             groups,
             series_names,
             series_colors,
             mode,
+            domain,
+            tick_labels,
             y_gap: MIN_VALUE_GAP,
         }
-    }
-
-    fn domain(&self) -> (f64, f64) {
-        let (mut lo, mut hi) = (0.0_f64, 0.0_f64);
-        for g in &self.groups {
-            match self.mode {
-                BarMode::Grouped => {
-                    for &v in g.values.iter().flatten() {
-                        lo = lo.min(v);
-                        hi = hi.max(v);
-                    }
-                }
-                BarMode::Stacked => {
-                    let pos: f64 = g
-                        .values
-                        .iter()
-                        .copied()
-                        .flatten()
-                        .filter(|&v| v > 0.0)
-                        .sum();
-                    let neg: f64 = g
-                        .values
-                        .iter()
-                        .copied()
-                        .flatten()
-                        .filter(|&v| v < 0.0)
-                        .sum();
-                    lo = lo.min(neg);
-                    hi = hi.max(pos);
-                }
-            }
-        }
-        if (hi - lo).abs() < f64::EPSILON {
-            hi = 1.0;
-        }
-        (lo, hi)
-    }
-
-    fn tick_labels(&self) -> Vec<SharedString> {
-        let (lo, hi) = self.domain();
-        (0..VALUE_TICKS)
-            .map(|i| {
-                let v = hi - (hi - lo) * (i as f64 / (VALUE_TICKS - 1) as f64);
-                format_compact_number(v, Some(1)).into()
-            })
-            .collect()
     }
 
     fn plot_area(&self, bounds: Bounds<Pixels>) -> (f32, f32, f32) {
@@ -132,10 +99,46 @@ impl GroupedBarPlot {
         let x = ScaleBand::new(labels, [0.0, width])
             .padding_inner(0.28)
             .padding_outer(0.16);
-        let (lo, hi) = self.domain();
+        let (lo, hi) = self.domain;
         let y = ScaleLinear::new(vec![lo, hi], [height, TOP_PAD]);
         (x, y)
     }
+}
+
+fn compute_bar_domain(groups: &[MultiBarGroup], mode: BarMode) -> (f64, f64) {
+    let (mut lo, mut hi) = (0.0_f64, 0.0_f64);
+    for g in groups {
+        match mode {
+            BarMode::Grouped => {
+                for &v in g.values.iter().flatten() {
+                    lo = lo.min(v);
+                    hi = hi.max(v);
+                }
+            }
+            BarMode::Stacked => {
+                let pos: f64 = g
+                    .values
+                    .iter()
+                    .copied()
+                    .flatten()
+                    .filter(|&v| v > 0.0)
+                    .sum();
+                let neg: f64 = g
+                    .values
+                    .iter()
+                    .copied()
+                    .flatten()
+                    .filter(|&v| v < 0.0)
+                    .sum();
+                lo = lo.min(neg);
+                hi = hi.max(pos);
+            }
+        }
+    }
+    if (hi - lo).abs() < f64::EPSILON {
+        hi = 1.0;
+    }
+    (lo, hi)
 }
 
 impl IntoElement for GroupedBarPlot {
@@ -165,9 +168,9 @@ impl Plot for GroupedBarPlot {
         _cx: &mut App,
     ) -> Vec<AnyElement> {
         self.y_gap = self
-            .tick_labels()
-            .into_iter()
-            .map(|lbl| measure_text_width(&lbl, px(TEXT_SIZE), window) + TEXT_GAP * 2.0)
+            .tick_labels
+            .iter()
+            .map(|lbl| measure_text_width(lbl, px(TEXT_SIZE), window) + TEXT_GAP * 2.0)
             .fold(MIN_VALUE_GAP, f32::max);
         Vec::new()
     }
@@ -196,7 +199,7 @@ impl Plot for GroupedBarPlot {
         let y_color = cx.theme().muted_foreground;
         let y_labels: Vec<Text> = y_ticks
             .iter()
-            .zip(self.tick_labels())
+            .zip(self.tick_labels.iter().cloned())
             .map(|(&ty, lbl)| {
                 let top = (ty - TEXT_SIZE * 0.5).clamp(0.0, (height - TEXT_SIZE).max(0.0));
                 Text::new(lbl, point(left - TEXT_GAP * 2.0, top), y_color).align(TextAlign::Right)
@@ -213,7 +216,7 @@ impl Plot for GroupedBarPlot {
                 let total_w = sub_w * series_len as f32 + gaps;
                 let offset = (bw - total_w) * 0.5;
                 let mut rects = Vec::with_capacity(self.groups.len() * series_len);
-                for g in &self.groups {
+                for g in self.groups.iter() {
                     let Some(gx) = x.tick(&g.label) else { continue };
                     for (si, val) in g.values.iter().enumerate() {
                         let Some(val) = val else { continue };
@@ -233,7 +236,7 @@ impl Plot for GroupedBarPlot {
                 let bar_w = bw.clamp(4.0, 36.0);
                 let offset = (bw - bar_w) * 0.5;
                 let mut rects = Vec::with_capacity(self.groups.len() * series_len);
-                for g in &self.groups {
+                for g in self.groups.iter() {
                     let Some(gx) = x.tick(&g.label) else { continue };
                     let (mut pos_acc, mut neg_acc) = (0.0_f64, 0.0_f64);
                     for (si, val) in g.values.iter().enumerate() {

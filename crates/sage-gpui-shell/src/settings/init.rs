@@ -204,6 +204,7 @@ impl SettingsView {
             archived_page: 0,
             archived_busy: false,
             archived_task: None,
+            data_storage: Default::default(),
             voice_prefs: VoicePreferences::default(),
             voice_probe: None,
             voice_devices: Vec::new(),

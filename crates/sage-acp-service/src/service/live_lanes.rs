@@ -212,7 +212,7 @@ impl AcpService {
                     .active()
                     .filter(|_| !lane.holds_session(owner) && !lane.has_recovery())
             };
-            if evicting().is_some_and(|active| self.runs_background_work(&active.tree)) {
+            if evicting().is_some_and(|active| self.has_pending_work(&active.tree)) {
                 continue;
             }
             let Some(claim) = lane.claim() else {
@@ -230,6 +230,7 @@ impl AcpService {
                 sage_core::time::now_millis().max(0) as u64,
                 Ordering::Release,
             );
+            self.idle_release.note_owner_activated(owner);
             return Ok((view, claim));
         }
         if self.lanes.iter().any(|lane| lane.answering_while_idle()) {
@@ -355,6 +356,7 @@ impl AcpService {
 }
 
 mod idle_release;
+pub use idle_release::AcpResourceStats;
 pub(super) use idle_release::IdleRelease;
 mod release_retry;
 mod turn_undo;

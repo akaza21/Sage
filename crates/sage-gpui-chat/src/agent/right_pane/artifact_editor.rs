@@ -1,7 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 
-use gpui::{Context, Entity, SharedString, Task, Window};
-use gpui_component::input::{InputState, TextareaState};
+use gpui::{Context, Entity, SharedString, Subscription, Task, Window};
+use gpui_component::input::{InputEvent, InputState, TextareaState};
 
 use crate::agent::chat_pane::selectable_md::SelectionCapture;
 
@@ -255,7 +255,15 @@ impl AgentRightPane {
     }
 
     pub(super) fn open_comments_on(&self, artifact_id: &str) -> usize {
-        self.artifact_annotations.open_count_for(artifact_id)
+        if self.db_artifacts.details.contains_key(artifact_id) {
+            self.artifact_annotations.open_count_for(artifact_id)
+        } else {
+            self.db_artifacts
+                .summary_unresolved_counts
+                .get(artifact_id)
+                .copied()
+                .unwrap_or_else(|| self.artifact_annotations.open_count_for(artifact_id))
+        }
     }
 
     pub(super) fn sync_artifacts_lens(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -265,6 +273,15 @@ impl AgentRightPane {
         if let Some((chat_id, art)) = self.resolve_active_artifact(cx)
             && !matches!(art.origin, ArtifactOrigin::Writing { .. })
         {
+            if art.from_db
+                && !self.artifact_explorer.open
+                && self.db_artifacts.needs_rehydrate(&art.id)
+            {
+                self.ensure_selected_artifact_hydrated(&art, cx);
+                if art.is_metadata_only() {
+                    return;
+                }
+            }
             let chat_changed = (self.artifact_editor.active_key.as_ref())
                 .is_some_and(|(previous, _)| *previous != chat_id);
             if chat_changed && self.selected_artifact_id.as_ref() != Some(&art.id) {
@@ -308,5 +325,54 @@ impl AgentRightPane {
         if std::mem::take(&mut ed.focus_editor_pending) {
             ed.editor_input.update(cx, |ta, cx| ta.focus(window, cx));
         }
+    }
+}
+
+impl ArtifactEditorState {
+    pub(super) fn subscribe_inputs(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<AgentRightPane>,
+    ) -> [Subscription; 3] {
+        [
+            cx.subscribe_in(
+                &self.editor_input,
+                window,
+                |this, input, ev: &InputEvent, _, cx| {
+                    if matches!(ev, InputEvent::Change)
+                        && !this.artifact_editor.suppress_editor_sync
+                    {
+                        this.pin_active_artifact(cx);
+                        this.artifact_editor
+                            .update_active_edited(input.read(cx).value().to_string());
+                        cx.notify();
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &self.comment_input,
+                window,
+                |this, _, ev: &InputEvent, w, cx| {
+                    if matches!(ev, InputEvent::PressEnter { .. }) {
+                        this.submit_artifact_comment(w, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &self.save_path_input,
+                window,
+                |this, _, ev: &InputEvent, _, cx| match ev {
+                    InputEvent::Change
+                        if this.artifact_editor.pending_overwrite_path.take().is_some() =>
+                    {
+                        cx.notify()
+                    }
+                    InputEvent::PressEnter { .. } => {
+                        this.save_artifact_to_workspace_with_overwrite(false, cx)
+                    }
+                    _ => {}
+                },
+            ),
+        ]
     }
 }

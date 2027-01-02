@@ -34,6 +34,7 @@ pub mod mutation;
 mod oid;
 mod parse;
 pub mod process;
+mod project_status;
 pub mod public_error;
 pub mod pull;
 pub mod remote_transport;
@@ -44,6 +45,7 @@ mod sequence_continue;
 pub mod stash;
 mod status;
 mod status_cache;
+mod status_coalesce;
 mod status_numstat;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_fixture;
@@ -63,5 +65,12 @@ pub(crate) use crate::cli::{GitOutput, GitProcessPolicy, ensure_success, run_git
 pub use crate::cli::{RepositoryBoundary, repository_boundary, run_git};
 pub(crate) use crate::diff::repository_diff_base;
 pub use crate::parse::MAX_CHANGES as MAX_STATUS_CHANGES;
-pub use crate::status::{project_status, status};
+pub use crate::project_status::{
+    complete_project_deferred_status, project_status, project_status_staged,
+};
+pub use crate::status::{complete_deferred_status, status, status_fast};
 pub use crate::status_cache::evict_under_pressure as evict_status_cache_under_pressure;
+pub use crate::status_coalesce::{
+    DeferredRootWork, DeferredStatusWork, StagedProjectStatus, StatusEnrichment,
+    apply_status_enrichment,
+};

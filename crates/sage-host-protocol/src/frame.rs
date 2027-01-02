@@ -11,6 +11,8 @@ pub const PROTOCOL_VERSION: u32 = 3;
 pub const MAX_RPC_FRAME_BYTES: usize = 1_048_576;
 pub const SOCKET_FRAME_PART_BYTES: usize = 49_152;
 pub const MAX_UPLOAD_FRAME_BYTES: usize = 8_388_608;
+/// Headroom-bounded single-frame JSON string ceiling for editor document transfer (`#1401`).
+pub const MAX_SINGLE_FRAME_EDITOR_ENCODED_BYTES: usize = MAX_UPLOAD_FRAME_BYTES - 64 * 1024;
 pub const MAX_IN_FLIGHT_RPCS: usize = 64;
 pub const IDLE_PING_INTERVAL_MS: u64 = 5_000;
 pub const PING_TIMEOUT_MS: u64 = 15_000;
@@ -21,6 +23,30 @@ pub const CONNECTION_LOST: &str = "the connection was cut before an answer came"
 pub fn too_large_to_send(max_bytes: usize) -> String {
     let limit = max_bytes / (1024 * 1024);
     format!("This is too large to send between the two hosts. The limit is {limit} MB.")
+}
+
+/// Zero-allocation exact UTF-8 byte length of `serde_json::to_string(s)` (`#1401`).
+pub fn json_escaped_str_len(s: &str) -> usize {
+    let mut len = 2usize;
+    for &b in s.as_bytes() {
+        len += match b {
+            b'"' | b'\\' | 0x08 | b'\t' | b'\n' | 0x0c | b'\r' => 2,
+            0x00..=0x1f => 6,
+            _ => 1,
+        };
+    }
+    len
+}
+
+/// Returns `true` when JSON-encoding `content` exceeds the safe single-frame editor ceiling (`#1401`).
+pub fn exceeds_single_editor_frame(content: &str) -> bool {
+    if content.len().saturating_add(2) > MAX_SINGLE_FRAME_EDITOR_ENCODED_BYTES {
+        return true;
+    }
+    if content.len().saturating_mul(6).saturating_add(2) <= MAX_SINGLE_FRAME_EDITOR_ENCODED_BYTES {
+        return false;
+    }
+    json_escaped_str_len(content) > MAX_SINGLE_FRAME_EDITOR_ENCODED_BYTES
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
@@ -76,6 +102,8 @@ impl RpcLane {
     }
 }
 
+pub use sage_core::perf_trace::{TraceStage, WireTraceSpan};
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClientCapabilities {
@@ -83,6 +111,10 @@ pub struct ClientCapabilities {
     pub frame_parts_48k: bool,
     #[serde(default)]
     pub browser_mcp: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub action_trace: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compact_editor_save: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,6 +136,26 @@ pub struct HostCapabilities {
     pub agent_login: bool,
     #[serde(default)]
     pub artifact_search: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub action_trace: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chat_artifact_search: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub targeted_thread_queries: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compact_editor_save: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub editor_range_save: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chunked_editor_transfer: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub conditional_editor_open: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prompt_attachment_batch: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub terminal_write_batch: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pull_request_body_preview: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,10 +194,14 @@ pub enum WireFrame {
         req_id: u64,
         lane: RpcLane,
         payload: HostRequest,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        action_id: Option<u64>,
     },
     RpcResponse {
         req_id: u64,
         result: Result<HostResponse, HostRpcError>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trace_spans: Option<Vec<WireTraceSpan>>,
     },
     RpcCancel {
         req_id: u64,
@@ -184,6 +240,40 @@ pub enum WireFrame {
 }
 
 impl WireFrame {
+    pub fn rpc_request(req_id: u64, lane: RpcLane, payload: HostRequest) -> Self {
+        Self::RpcRequest {
+            req_id,
+            lane,
+            payload,
+            action_id: None,
+        }
+    }
+
+    pub fn rpc_response(req_id: u64, result: Result<HostResponse, HostRpcError>) -> Self {
+        Self::RpcResponse {
+            req_id,
+            result,
+            trace_spans: None,
+        }
+    }
+
+    pub const fn kind_name(&self) -> &'static str {
+        match self {
+            Self::Hello { .. } => "hello",
+            Self::HelloAck { .. } => "helloAck",
+            Self::RpcRequest { .. } => "rpcRequest",
+            Self::RpcResponse { .. } => "rpcResponse",
+            Self::RpcCancel { .. } => "rpcCancel",
+            Self::Event { .. } => "event",
+            Self::TerminalData { .. } => "terminalData",
+            Self::TerminalCredit { .. } => "terminalCredit",
+            Self::TunnelData { .. } => "tunnelData",
+            Self::TunnelCredit { .. } => "tunnelCredit",
+            Self::Ping { .. } => "ping",
+            Self::Pong { .. } => "pong",
+        }
+    }
+
     pub fn max_frame_bytes(&self) -> usize {
         match self {
             Self::RpcRequest {
@@ -201,6 +291,8 @@ impl WireFrame {
                         | HostResponse::ResyncSnapshot(_)
                         | HostResponse::Bootstrap(_)
                         | HostResponse::ChangedSince(_)
+                        | HostResponse::ThreadList(_)
+                        | HostResponse::ThreadMembersBatch(_)
                         | HostResponse::WorkspaceOp(_)
                         | HostResponse::GitOp(_)
                         | HostResponse::ArtifactOp(_)

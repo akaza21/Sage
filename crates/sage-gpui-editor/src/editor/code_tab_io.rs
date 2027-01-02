@@ -1,19 +1,20 @@
+//! Document load, off-UI snapshot save (`#1403`), compact save receipt (`#1399`),
+//! range-edit submission (`#1400`), and chunked transfer routing (`#1401`) for `CodeDocument`.
+
+use std::sync::Arc;
+
 use gpui::{AppContext as _, Context, SharedString, Task};
-use gpui_component::Rope;
-use sage_core::error::{AppError, AppResult};
-use sage_domain::editor::{
-    BufferRebaseRequest, BufferSnapshotRequest, DocumentVersion, EditorDocument, EditorSaveResult,
-};
+use sage_core::error::AppResult;
+use sage_domain::editor::{DocumentVersion, EditorDocument};
 use sage_domain::resource::ResourceRef;
 use sage_editor::{ABSENT_FINGERPRINT, DiskFileStat};
 
-use sage_gpui_core::runtime::BackendRuntime;
+use sage_gpui_core::runtime::{BackendRuntime, EditorSaveOutcome, EditorSaveSubmission};
 use sage_gpui_core::state::EditorTabKind;
 
-use super::code_document::{CodeDocument, DocumentEvent, DocumentRope, SaveReason};
-use super::code_options::{LargeFileProfile, LockedText, inspect_and_chunk_display, rope_eq_str};
-use super::code_tab_bar::file_basename;
-use sage_gpui_core::ui::toast;
+use super::code_document::{CodeDocument, DocumentEvent, SaveReason};
+use super::code_options::{LargeFileProfile, LockedText, inspect_and_chunk_display};
+use super::snapshot_cache::materialize_rope_snapshot;
 
 type LoadedPayload = (
     EditorDocument,
@@ -22,8 +23,6 @@ type LoadedPayload = (
     LargeFileProfile,
     Option<LockedText>,
 );
-
-use super::code_tab_sync::save_outcome_with_stat;
 
 impl CodeDocument {
     pub(super) fn file_work<T: Send + 'static>(
@@ -50,7 +49,7 @@ impl CodeDocument {
                     project_id: String,
                     file: ResourceRef|
          -> AppResult<LoadedPayload> {
-            let document = runtime.open_editor_document(&project_id, &file)?;
+            let (document, stat) = runtime.open_editor_document_with_stat(&project_id, &file)?;
             let on_disk = if document.dirty {
                 runtime
                     .read_editor_disk_baseline(&project_id, &file)?
@@ -58,10 +57,6 @@ impl CodeDocument {
             } else {
                 None
             };
-            let stat = runtime
-                .stat_editor_file_on_disk(&project_id, &file)
-                .ok()
-                .flatten();
             let (large_file, display_override) =
                 inspect_and_chunk_display(&document.buffer.content);
             Ok((document, on_disk, stat, large_file, display_override))
@@ -105,11 +100,17 @@ impl CodeDocument {
         self.encoding = document.encoding;
         self.doc_revision = document.buffer.revision;
         self.last_doc_rev = self.doc_revision;
-        self.copy.loaded(self.doc_revision, document.dirty);
         self.dirty = document.dirty;
+        if document.dirty {
+            self.base_edits.mark_overflow();
+        } else {
+            self.base_edits.reset();
+        }
         self.unreadable = None;
         self.was_not_read = false;
         self.replace_text(text, cx);
+        self.copy
+            .loaded(self.doc_revision, document.dirty, self.content_revision);
         self.sync_tab_dirty(self.dirty, cx);
     }
 
@@ -199,40 +200,55 @@ impl CodeDocument {
         version: DocumentVersion,
         cx: &mut Context<Self>,
     ) {
-        let content = self.text.to_string();
+        let captured = self.capture_revision();
+        let saved_content_base = self.saved_content.clone();
+        let base_edits = self.base_edits.clone();
         let saved_edit_seq = self.edit_seq;
         let line_ending = self.doc_line_ending.clone();
         let encoding = self.next_encoding.take().unwrap_or(self.encoding);
+        let can_range = !rebase_overwrite
+            && version.fingerprint != ABSENT_FINGERPRINT
+            && !self.has_other_line_ending()
+            && self.encoding == encoding;
         let revision = self.copy.next_revision();
         let saved_to = self.resource.clone();
         self.save_task = Some(self.file_work(
             move |runtime, project_id, resource| {
-                let req = if rebase_overwrite {
-                    Err(BufferRebaseRequest {
-                        resource,
-                        expected_disk: version,
-                        line_ending,
-                        encoding,
-                        content,
-                        revision,
-                    })
-                } else {
-                    Ok(BufferSnapshotRequest {
-                        resource,
-                        base: version,
-                        line_ending,
-                        encoding,
-                        content,
-                        revision,
-                    })
+                let content = materialize_rope_snapshot(&captured);
+                let supports_range = match runtime.host_for_project(&project_id) {
+                    sage_host_protocol::id::HostId::Remote(iid) => runtime
+                        .remote_host_capabilities(iid)
+                        .is_some_and(|c| c.editor_range_save),
+                    sage_host_protocol::id::HostId::Local => false,
                 };
-                save_outcome_with_stat(runtime, project_id, req, reason)
+                let range_edits = (supports_range && can_range)
+                    .then(|| base_edits.build_submission(&saved_content_base, &content))
+                    .flatten();
+                let submission = EditorSaveSubmission {
+                    resource,
+                    base: version,
+                    line_ending,
+                    encoding,
+                    content: Arc::clone(&content),
+                    revision,
+                    as_typed: reason == SaveReason::Auto,
+                    rebase_overwrite,
+                    range_edits,
+                };
+                match runtime.save_editor_submission_with_stat(&project_id, submission) {
+                    Ok((outcome, stat)) => (Ok(outcome), stat, content),
+                    Err(err) => (Err(err), None, content),
+                }
             },
-            move |view, (outcome, stat), cx| {
+            move |view, (outcome, stat, submitted), cx| {
                 view.saving = false;
                 view.save_task = None;
                 let next_save = view.next_save.take();
-                let is_saved = matches!(&outcome, Ok(saved) if saved.outcome != "conflict");
+                let is_saved = match &outcome {
+                    Ok(EditorSaveOutcome::CompactReceipt(r)) => r.outcome != "conflict",
+                    Ok(EditorSaveOutcome::Full(s)) => s.outcome != "conflict",
+                    Err(_) => false,
+                };
                 let same_resource = view.resource == saved_to;
                 if !same_resource && !is_saved {
                     view.forget_stored_text(saved_to, cx);
@@ -247,7 +263,7 @@ impl CodeDocument {
                 }
                 view.copy.exists = !is_saved;
                 let outcome = outcome.map_err(|err| err.public_message());
-                view.apply_save_outcome(outcome, saved_edit_seq, reason, cx);
+                view.apply_save_outcome(outcome, &saved_to, submitted, saved_edit_seq, reason, cx);
                 if is_saved && same_resource {
                     view.last_disk_stat = stat;
                 }
@@ -261,148 +277,6 @@ impl CodeDocument {
             cx,
         ));
         cx.notify();
-    }
-
-    pub(super) fn apply_save_outcome(
-        &mut self,
-        outcome: Result<EditorSaveResult, String>,
-        saved_edit_seq: u64,
-        reason: SaveReason,
-        cx: &mut Context<Self>,
-    ) {
-        self.was_not_read &= outcome.is_err();
-        match outcome {
-            Ok(saved) if saved.outcome == "conflict" => {
-                let is_still_gone = self.show_conflict(saved.document.disk);
-                let was_told = std::mem::take(&mut self.is_deleted);
-                if was_told && is_still_gone && reason != SaveReason::Auto {
-                    return self.overwrite_on_conflict(cx);
-                }
-                self.tell_failure(
-                    "Save conflict: the file changed or was deleted outside Sage.".to_owned(),
-                    cx,
-                );
-            }
-            Ok(saved) => {
-                self.is_deleted = false;
-                self.unreadable = None;
-                self.last_disk_stat = None;
-                let saved_text = SharedString::from(saved.document.buffer.content);
-                if saved_edit_seq == self.edit_seq && !rope_eq_str(&self.text, &saved_text) {
-                    let new_rope = Rope::from(saved_text.as_ref());
-                    let ranges =
-                        super::code_tab_follow::changed_ranges_rope(&self.text.0, &new_rope);
-                    self.undo_history
-                        .record_edit(&self.text.0, &new_rope, ranges);
-                    self.undo_history.break_coalescing();
-                    self.text = DocumentRope(new_rope);
-                    self.loaded_shared = Some(saved_text.clone());
-                    self.content_revision = self.content_revision.wrapping_add(1);
-                    cx.emit(DocumentEvent::Edited {
-                        source_view: cx.entity_id(),
-                        revision: self.content_revision,
-                    });
-                }
-                if saved_edit_seq == self.edit_seq {
-                    self.undo_history.stamp_tip(&self.text.0);
-                }
-                let is_typed_since = !rope_eq_str(&self.text, &saved_text);
-                self.saved_content = saved_text;
-                self.doc_base = Some(saved.document.base);
-                let line_ending = saved.document.line_ending;
-                self.saved_line_ending.clone_from(&line_ending);
-                if saved_edit_seq == self.edit_seq && line_ending != "none" {
-                    self.doc_line_ending = line_ending;
-                }
-                let still_dirty = is_typed_since || self.has_other_line_ending();
-                self.doc_revision = saved.document.buffer.revision;
-                self.last_doc_rev = self.doc_revision ^ 1;
-                self.conflict = None;
-                self.confirm_revert = false;
-                self.auto_save_failed = false;
-                self.copy.told_failure = None;
-                self.dirty = still_dirty;
-                self.sync_tab_dirty(still_dirty, cx);
-                let name = file_basename(&self.resource.relative_path).to_owned();
-                let tab_id = self.tab_id.clone();
-                let should_close = reason == SaveReason::Closing && !still_dirty;
-                let failures = std::mem::take(&mut self.failure_messages);
-                self.state.update(cx, |st, cx| {
-                    for failure in failures {
-                        st.forget_message(failure, cx);
-                    }
-                    st.editor_save_revision = st.editor_save_revision.wrapping_add(1);
-                    if reason != SaveReason::Auto {
-                        st.push_toast(format!("Saved {name}"), false);
-                    }
-                    if should_close {
-                        st.remember_closed_tab(&tab_id);
-                        st.close_editor_tab(&tab_id, cx);
-                    } else {
-                        cx.notify();
-                    }
-                });
-                if !should_close {
-                    self.refresh_git_gutter(cx);
-                    self.auto_save_soon(cx);
-                }
-            }
-            Err(err) => {
-                let told_before =
-                    std::mem::replace(&mut self.auto_save_failed, reason == SaveReason::Auto);
-                if reason != SaveReason::Auto || !told_before {
-                    self.tell_failure(format!("Could not save: {err}"), cx);
-                    self.copy.told_failure = Some(err);
-                }
-            }
-        }
-    }
-
-    pub(super) fn tell_failure(&mut self, words: String, cx: &mut Context<Self>) {
-        let message = self.state.update(cx, |state, cx| {
-            cx.notify();
-            state.add_message(words, true, false)
-        });
-        self.failure_messages.push(message);
-    }
-
-    pub(super) fn show_conflict(&mut self, on_disk: DocumentVersion) -> bool {
-        let is_deleted = on_disk.fingerprint == ABSENT_FINGERPRINT;
-        self.conflict = Some(on_disk);
-        is_deleted
-    }
-
-    pub(super) fn reload_from_disk(&mut self, cx: &mut Context<Self>) {
-        self.confirm_revert = false;
-        self.copy.next_revision();
-        self.load_task = Some(self.file_work(
-            |runtime, project_id, file| runtime.discard_editor_document(&project_id, &file),
-            |view, reloaded, cx| {
-                view.load_task = None;
-                match reloaded {
-                    Ok(document) if document.conflict.is_some() => {
-                        view.show_conflict(document.disk);
-                        let words = "This file was deleted outside Sage. Your text is still here.";
-                        toast(&view.state, words, true, cx);
-                    }
-                    Ok(document) => {
-                        let (large_file, display_override) =
-                            inspect_and_chunk_display(&document.buffer.content);
-                        view.take_size(large_file, display_override);
-                        view.last_disk_stat = None;
-                        view.take_document(document, None, cx);
-                        view.refresh_git_gutter(cx);
-                    }
-                    Err(err) => view.tell_not_discarded(&err, cx),
-                }
-            },
-            cx,
-        ));
-    }
-
-    pub(super) fn tell_not_discarded(&self, err: &AppError, cx: &mut Context<Self>) {
-        let words = format!("Could not discard the changes: {}", err.public_message());
-        toast(&self.state, words, true, cx);
     }
 
     pub(super) fn project_and_runtime(&self, cx: &Context<Self>) -> (String, BackendRuntime) {

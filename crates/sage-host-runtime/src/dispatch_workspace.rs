@@ -1,4 +1,7 @@
-//! Workspace RPC dispatch and `StagePromptAttachment` bounded staging registry.
+//! Workspace RPC dispatch and cooperative search cancel-on-drop guard (`#1399`–`#1402`, `#1407`, `#1419`).
+
+mod editor;
+mod transfer;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64};
@@ -18,6 +21,35 @@ use crate::engine_dto_types::FileQuery;
 use crate::git_wire_repository::{read, sent};
 use crate::local_engine::{LocalHostEngine, map_app_error};
 
+/// Cancels an in-flight `WorkspaceOpRequest::Search` immediately when the async
+/// RPC task is dropped (e.g., on `WireFrame::RpcCancel` or client disconnect, `#1407`).
+pub(crate) struct SearchCancelOnDrop {
+    control: Option<SearchControl>,
+}
+
+impl SearchCancelOnDrop {
+    pub(crate) fn for_request(op: &WorkspaceOpRequest) -> Self {
+        let control = matches!(op, WorkspaceOpRequest::Search { .. }).then(SearchControl::default);
+        Self { control }
+    }
+
+    pub(crate) fn control(&self) -> Option<SearchControl> {
+        self.control.clone()
+    }
+
+    pub(crate) fn disarm(&mut self) {
+        self.control = None;
+    }
+}
+
+impl Drop for SearchCancelOnDrop {
+    fn drop(&mut self) {
+        if let Some(control) = self.control.take() {
+            control.cancel();
+        }
+    }
+}
+
 fn answer<T: serde::Serialize>(result: AppResult<T>) -> Result<WorkspaceOpResponse, HostRpcError> {
     sent(result).map(|json| WorkspaceOpResponse::Value { json })
 }
@@ -25,16 +57,24 @@ fn answer<T: serde::Serialize>(result: AppResult<T>) -> Result<WorkspaceOpRespon
 impl LocalHostEngine {
     pub(crate) fn handle_workspace_op(
         &self,
+        client_id: &str,
         op: WorkspaceOpRequest,
+        search_control: Option<SearchControl>,
     ) -> Result<WorkspaceOpResponse, HostRpcError> {
         match op {
             WorkspaceOpRequest::Browse {
                 project_id,
                 root_id,
                 relative_path,
+                force_refresh,
             } => {
                 let listing = self
-                    .list_directory(&project_id, &root_id, &relative_path)
+                    .list_directory_with_refresh(
+                        &project_id,
+                        &root_id,
+                        &relative_path,
+                        force_refresh,
+                    )
                     .map_err(map_app_error)?;
                 Ok(WorkspaceOpResponse::Browse(listing))
             }
@@ -76,13 +116,24 @@ impl LocalHostEngine {
                     .unwrap_or_default();
                 self.rename_workspace_entry(&project_id, &from, basename)
                     .map_err(map_app_error)?;
+                self.inner
+                    .editor_open_cache
+                    .invalidate_resource(&project_id, &from);
+                self.inner
+                    .editor_open_cache
+                    .invalidate_resource(&project_id, &to);
                 Ok(WorkspaceOpResponse::Ack)
             }
             WorkspaceOpRequest::Trash {
                 project_id,
                 resource,
                 is_directory,
-            } => answer(self.trash_if_there(&project_id, &resource, is_directory)),
+            } => {
+                self.inner
+                    .editor_open_cache
+                    .invalidate_resource(&project_id, &resource);
+                answer(self.trash_if_there(&project_id, &resource, is_directory))
+            }
             WorkspaceOpRequest::ReadText {
                 project_id,
                 resource,
@@ -116,64 +167,25 @@ impl LocalHostEngine {
                     mime: chunk.mime,
                     is_text: chunk.is_text,
                     eof: chunk.eof,
+                    version_tag: chunk.version_tag,
                 })
             }
-            WorkspaceOpRequest::EditorOpen {
-                project_id,
-                resource,
-            } => {
-                let doc = self
-                    .open_editor_document(&project_id, &resource)
-                    .map_err(map_app_error)?;
-                Ok(WorkspaceOpResponse::EditorDocument(doc))
+            op @ (WorkspaceOpRequest::EditorOpen { .. }
+            | WorkspaceOpRequest::EditorSave { .. }
+            | WorkspaceOpRequest::EditorSaveRanges { .. }
+            | WorkspaceOpRequest::EditorSaveAs { .. }
+            | WorkspaceOpRequest::EditorFileOnDisk { .. }
+            | WorkspaceOpRequest::EditorRebase { .. }
+            | WorkspaceOpRequest::EditorDiscard { .. }) => {
+                self::editor::handle_editor_workspace_op(self, client_id, op)
             }
-            WorkspaceOpRequest::EditorSave {
-                project_id,
-                request,
-                as_typed,
-            } => {
-                let saved = if as_typed {
-                    self.save_editor_text_as_typed(&project_id, request)
-                } else {
-                    self.save_editor_document(&project_id, request)
-                }
-                .map_err(map_app_error)?;
-                Ok(WorkspaceOpResponse::EditorSave(saved))
-            }
-            WorkspaceOpRequest::EditorSaveAs {
-                project_id,
-                request,
-            } => {
-                let saved = self
-                    .save_editor_text_as(&project_id, request)
-                    .map_err(map_app_error)?;
-                Ok(WorkspaceOpResponse::EditorSave(saved))
-            }
-            WorkspaceOpRequest::EditorFileOnDisk {
-                project_id,
-                resource,
-            } => {
-                let ver = self
-                    .editor_file_on_disk(&project_id, &resource)
-                    .map_err(map_app_error)?;
-                Ok(WorkspaceOpResponse::DocumentVersion(ver))
-            }
-            WorkspaceOpRequest::EditorRebase {
-                project_id,
-                request,
-            } => {
-                let saved = self
-                    .rebase_and_save_editor_document(&project_id, request)
-                    .map_err(map_app_error)?;
-                Ok(WorkspaceOpResponse::EditorRebase(saved))
-            }
-            WorkspaceOpRequest::EditorDiscard {
-                project_id,
-                resource,
-            } => {
-                self.discard_unsaved_text(&project_id, &resource)
-                    .map_err(map_app_error)?;
-                Ok(WorkspaceOpResponse::Ack)
+            op @ (WorkspaceOpRequest::EditorOpenTransferBegin { .. }
+            | WorkspaceOpRequest::EditorOpenTransferChunk { .. }
+            | WorkspaceOpRequest::EditorSaveTransferBegin { .. }
+            | WorkspaceOpRequest::EditorSaveTransferChunk { .. }
+            | WorkspaceOpRequest::EditorSaveTransferCommit { .. }
+            | WorkspaceOpRequest::EditorTransferCancel { .. }) => {
+                self::transfer::handle_editor_transfer_op(self, client_id, op)
             }
             WorkspaceOpRequest::KeepUnsavedText {
                 project_id,
@@ -186,7 +198,12 @@ impl LocalHostEngine {
                 project_id,
                 from,
                 to_folder,
-            } => answer(self.move_workspace_file(&project_id, &from, &to_folder)),
+            } => {
+                self.inner
+                    .editor_open_cache
+                    .invalidate_resource(&project_id, &from);
+                answer(self.move_workspace_file(&project_id, &from, &to_folder))
+            }
             WorkspaceOpRequest::CopyFile {
                 project_id,
                 from,
@@ -200,6 +217,9 @@ impl LocalHostEngine {
                 fingerprint,
                 undo_room,
             } => {
+                self.inner
+                    .editor_open_cache
+                    .invalidate_resource(&project_id, &resource);
                 let spec: ReplaceSpec = read(spec)?;
                 let replaced = matches.into_iter();
                 let shown = ShownMatches {
@@ -216,7 +236,11 @@ impl LocalHostEngine {
                 ))
             }
             WorkspaceOpRequest::UndoReplace { project_id, file } => {
-                let skipped = self.undo_replace(&project_id, vec![read(file)?]);
+                let replaced: crate::workspace_replace::ReplacedFile = read(file)?;
+                self.inner
+                    .editor_open_cache
+                    .invalidate_resource(&project_id, &replaced.resource);
+                let skipped = self.undo_replace(&project_id, vec![replaced]);
                 answer(Ok(skipped.into_iter().next().map(|(_, why)| why)))
             }
             WorkspaceOpRequest::CheckFolderCanBeTrashed {
@@ -233,10 +257,22 @@ impl LocalHostEngine {
                 options,
             } => {
                 let options: WorkspaceSearchOptions = read(options)?;
-                let control = SearchControl::default();
+                let control = search_control.unwrap_or_default();
+                if control.is_cancelled() {
+                    return Ok(WorkspaceOpResponse::Search {
+                        hits: Vec::new(),
+                        truncated: false,
+                    });
+                }
                 let (hits, truncated) = self
                     .search_workspace(&project_id, &query, &options, &control)
                     .map_err(map_app_error)?;
+                if control.is_cancelled() {
+                    return Ok(WorkspaceOpResponse::Search {
+                        hits: Vec::new(),
+                        truncated: false,
+                    });
+                }
                 let hits = hits
                     .into_iter()
                     .map(|h| WorkspaceSearchHitWire {

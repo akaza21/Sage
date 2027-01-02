@@ -1,15 +1,13 @@
-//! Session handshake, reconnect loop, heartbeat, and inbound dispatch.
+//! Session reconnect loop, fair multi-lane writer, heartbeat, and inbound dispatch.
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use sage_core::sync::lock;
-use sage_host_protocol::codec::{CodecError, FramePartAssembler};
-use sage_host_protocol::event::HostEvent;
+use sage_host_protocol::codec::{CodecError, FramePartAssembler, WireFrameBytes};
 use sage_host_protocol::frame::{
-    CONNECTION_LOST, ClientCapabilities, MAX_UPLOAD_FRAME_BYTES, PROTOCOL_VERSION, RpcLane,
-    WireFrame, too_large_to_send,
+    CONNECTION_LOST, MAX_UPLOAD_FRAME_BYTES, WireFrame, too_large_to_send,
 };
 use sage_host_protocol::route::{HostConnectError, HostConnectionState, RouteKind};
 use sage_host_protocol::rpc::HostRpcError;
@@ -17,188 +15,18 @@ use tokio::sync::mpsc;
 
 use crate::TransportError;
 use crate::heartbeat::Heartbeat;
+use crate::session_handshake::{HandshakenConn, PreparedChannels};
+use crate::session_inbound::handle_inbound_frame;
 use crate::session_reattach::spawn_reattach_active_terminals;
 use crate::session_wire::{
-    ActiveSenders, MuxInner, SessionConfig, TransportConnector, WireTransportStream,
-    handle_inbound_frame, init_jitter_seed, jittered_backoff, next_jitter_seed,
+    MuxInner, SessionConfig, TransportConnector, init_jitter_seed, jittered_backoff,
+    next_jitter_seed,
 };
-use crate::sign_in::{unless_cancelled, within};
 
-const CONTROL_CAP: usize = 64;
-const REPLY_CAP: usize = 64;
-const DATA_CAP: usize = 256;
+pub(crate) use crate::session_handshake::{activate_connection_channels, perform_handshake};
+
 const FIRST_ROUTE_CHECK: Duration = Duration::from_secs(60);
 const LONGEST_ROUTE_CHECK: Duration = Duration::from_secs(30 * 60);
-const FIRST_ACK_LIMIT: Duration = Duration::from_secs(30);
-
-pub(crate) struct HandshakenConn {
-    pub(crate) stream: WireTransportStream,
-    pub(crate) allow_48k: bool,
-    pub(crate) event_log_id: uuid::Uuid,
-    pub(crate) replay_available: bool,
-}
-
-pub(crate) async fn perform_handshake(
-    inner: &MuxInner,
-    config: &SessionConfig,
-    mut stream: WireTransportStream,
-) -> Result<HandshakenConn, TransportError> {
-    let last_event_log_id = *inner
-        .last_event_log_id
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    let last_event_seq = inner.last_event_seq.load(Ordering::Acquire);
-    let hello = WireFrame::Hello {
-        protocol_version: PROTOCOL_VERSION,
-        client_id: config.client_id.clone(),
-        client_version: config.client_version.clone(),
-        client_capabilities: ClientCapabilities {
-            frame_parts_48k: true,
-            browser_mcp: true,
-        },
-        last_event_log_id,
-        last_event_seq,
-        auth_proof: config.auth_proof.clone(),
-    };
-    stream.writer.write_frame(&hello, false).await?;
-    let mut asm = FramePartAssembler::new(MAX_UPLOAD_FRAME_BYTES);
-    let sign_in = stream.sign_in.as_ref();
-    let ack = within(sign_in, FIRST_ACK_LIMIT, stream.reader.read_frame(&mut asm))
-        .await
-        .flatten()
-        .and_then(|ack| ack.ok_or(TransportError::Closed))
-        .map_err(|err| unless_cancelled(sign_in, err))?;
-
-    let WireFrame::HelloAck {
-        protocol_version,
-        host_id,
-        event_log_id,
-        host_name,
-        daemon_owned_by_us,
-        capabilities,
-        resume_event_seq,
-        replay_available,
-        ..
-    } = ack
-    else {
-        return Err(TransportError::Closed);
-    };
-    if protocol_version != PROTOCOL_VERSION {
-        return Err(TransportError::Rpc(HostRpcError::VersionMismatch {
-            client_version: PROTOCOL_VERSION,
-            host_version: protocol_version,
-        }));
-    }
-    {
-        let mut pinned = inner
-            .pinned_host_id
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        match *pinned {
-            Some(expected) if expected != host_id => {
-                return Err(TransportError::Connect(
-                    HostConnectError::HostIdentityMismatch,
-                ));
-            }
-            None => {
-                *pinned = Some(host_id);
-            }
-            Some(_) => {}
-        }
-    }
-
-    *inner
-        .host_instance_id
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner) = host_id;
-    *inner
-        .daemon_host_name
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner) =
-        (!host_name.trim().is_empty()).then_some(host_name);
-    *inner
-        .capabilities
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner) = capabilities;
-    inner
-        .daemon_owned_by_us
-        .store(daemon_owned_by_us, Ordering::Release);
-    let prev_log = *inner
-        .last_event_log_id
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    *inner
-        .last_event_log_id
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner) = Some(event_log_id);
-    if !replay_available || (prev_log.is_some() && prev_log != Some(event_log_id)) {
-        inner
-            .last_event_seq
-            .store(resume_event_seq, Ordering::Release);
-    }
-
-    Ok(HandshakenConn {
-        stream,
-        allow_48k: capabilities.frame_parts_48k,
-        event_log_id,
-        replay_available: replay_available
-            && (prev_log.is_none() || prev_log == Some(event_log_id)),
-    })
-}
-
-pub(crate) struct PreparedChannels {
-    pub(crate) control_tx: mpsc::Sender<WireFrame>,
-    pub(crate) control_rx: mpsc::Receiver<WireFrame>,
-    pub(crate) reply_rx: mpsc::Receiver<WireFrame>,
-    pub(crate) data_rx: mpsc::Receiver<WireFrame>,
-}
-
-pub(crate) fn activate_connection_channels(
-    inner: &MuxInner,
-    conn: &HandshakenConn,
-) -> PreparedChannels {
-    let (control_tx, control_rx) = mpsc::channel::<WireFrame>(CONTROL_CAP);
-    let (reply_tx, reply_rx) = mpsc::channel::<WireFrame>(REPLY_CAP);
-    let (data_tx, data_rx) = mpsc::channel::<WireFrame>(DATA_CAP);
-
-    if let Some(payload) = lock(&inner.access_limit).clone() {
-        let _ = control_tx.try_send(WireFrame::RpcRequest {
-            req_id: 0,
-            lane: RpcLane::Control,
-            payload,
-        });
-    }
-
-    {
-        let mut senders = lock(&inner.senders);
-        let conn_gen = inner
-            .connection_gen
-            .fetch_add(1, Ordering::SeqCst)
-            .wrapping_add(1);
-        *senders = Some(ActiveSenders {
-            conn_gen,
-            control_tx: control_tx.clone(),
-            reply_tx,
-            data_tx,
-        });
-    }
-    inner.state.send_replace(HostConnectionState::Connected {
-        active_route: conn.stream.route.clone(),
-        rtt_ms: None,
-    });
-
-    if !conn.replay_available {
-        let seq = inner.last_event_seq.load(Ordering::Acquire);
-        inner.emit_event(conn.event_log_id, seq, HostEvent::Resync);
-    }
-
-    PreparedChannels {
-        control_tx,
-        control_rx,
-        reply_rx,
-        data_rx,
-    }
-}
 
 pub(crate) async fn run_session_loop(
     inner: Arc<MuxInner>,
@@ -292,30 +120,55 @@ async fn drive_active_connection(
         control_tx,
         mut control_rx,
         mut reply_rx,
-        mut data_rx,
+        mut data_rpc_rx,
+        mut tunnel_data_rx,
     } = channels;
 
     let inner_writer = Arc::clone(inner);
     let _writer_abort = AbortOnDrop(tokio::spawn(async move {
+        let mut tunnel_turn = false;
         loop {
-            let frame = tokio::select! {
-                biased;
-                Some(f) = control_rx.recv() => f,
-                Some(f) = reply_rx.recv() => f,
-                Some(f) = data_rx.recv() => f,
-                else => break,
+            let (is_control, queued) = if tunnel_turn {
+                tokio::select! {
+                    biased;
+                    Some(f) = control_rx.recv() => (true, f),
+                    Some(f) = reply_rx.recv() => (false, f),
+                    Some(f) = tunnel_data_rx.recv() => { tunnel_turn = false; (false, f) }
+                    Some(f) = data_rpc_rx.recv() => { tunnel_turn = true; (false, f) }
+                    else => break,
+                }
+            } else {
+                tokio::select! {
+                    biased;
+                    Some(f) = control_rx.recv() => (true, f),
+                    Some(f) = reply_rx.recv() => (false, f),
+                    Some(f) = data_rpc_rx.recv() => { tunnel_turn = true; (false, f) }
+                    Some(f) = tunnel_data_rx.recv() => { tunnel_turn = false; (false, f) }
+                    else => break,
+                }
             };
-            match writer.write_frame(&frame, allow_48k).await {
-                Ok(sent) => {
+            if is_control && let Some(metrics) = &inner_writer.wire_metrics {
+                metrics.record_control_queue_wait(queued.enqueued_at.elapsed());
+            }
+            let frame_kind = queued.frame.kind_name();
+            let method = match &queued.frame {
+                WireFrame::RpcRequest { payload, .. } => Some(payload.method_name()),
+                _ => None,
+            };
+            match writer.write_frame_measured(&queued.frame, allow_48k).await {
+                Ok(stats) => {
                     inner_writer
                         .sent_bytes
-                        .fetch_add(sent as u64, Ordering::Relaxed);
+                        .fetch_add(stats.logical, Ordering::Relaxed);
+                    if let Some(metrics) = &inner_writer.wire_metrics {
+                        metrics.record_tx_frame(frame_kind, method, stats);
+                    }
                 }
                 Err(TransportError::Codec(CodecError::FrameTooLarge { max_bytes, .. })) => {
-                    if let WireFrame::RpcRequest { req_id, .. } = frame
-                        && let Some(tx) = lock(&inner_writer.in_flight).remove(&req_id)
+                    if let WireFrame::RpcRequest { req_id, .. } = queued.frame
+                        && let Some(entry) = lock(&inner_writer.in_flight).remove(&req_id)
                     {
-                        let _ = tx.send(Err(HostRpcError::InvalidRequest {
+                        let _ = entry.tx.send(Err(HostRpcError::InvalidRequest {
                             message: too_large_to_send(max_bytes),
                         }));
                     }
@@ -326,12 +179,12 @@ async fn drive_active_connection(
     }));
 
     let (inbound_tx, mut inbound_rx) =
-        mpsc::channel::<Result<Option<WireFrame>, TransportError>>(64);
+        mpsc::channel::<Result<Option<(WireFrame, WireFrameBytes)>, TransportError>>(64);
     let inner_reader = Arc::clone(inner);
     let _reader_abort = AbortOnDrop(tokio::spawn(async move {
         let mut assembler = FramePartAssembler::new(MAX_UPLOAD_FRAME_BYTES);
         loop {
-            let res = reader.read_frame(&mut assembler).await;
+            let res = reader.read_frame_measured(&mut assembler).await;
             inner_reader
                 .received_bytes
                 .fetch_add(assembler.take_received_bytes(), Ordering::Relaxed);
@@ -355,13 +208,13 @@ async fn drive_active_connection(
         }
         tokio::select! {
             msg = inbound_rx.recv() => {
-                let Some(Ok(Some(frame))) = msg else {
+                let Some(Ok(Some((frame, rx_stats)))) = msg else {
                     break;
                 };
                 if let Some(round_trip) = heartbeat.heard(&frame) {
                     *lock(&inner.round_trip) = Some(round_trip);
                 }
-                handle_inbound_frame(inner, &control_tx, frame);
+                handle_inbound_frame(inner, &control_tx, frame, rx_stats);
             }
             _ = inner.check_now.notified() => {
                 let _ = control_tx.try_send(heartbeat.check_now());
@@ -377,6 +230,15 @@ async fn drive_active_connection(
                 let _ = control_tx.try_send(heartbeat.probe());
             }
         }
+    }
+
+    let pending_replay = inner
+        .replay
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .flush_pending();
+    for ev in pending_replay {
+        inner.emit_sequenced(ev);
     }
 
     if better.is_none() {

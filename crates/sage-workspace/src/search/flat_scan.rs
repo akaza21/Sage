@@ -11,7 +11,7 @@ use crate::Workspace;
 use super::{
     contained_dir::ContainedDir,
     engine::SearchEngine,
-    file_scan::{FileScan, ScanQuery},
+    file_scan::{FileScan, ScanQuery, ScanScratch},
 };
 
 const SCAN_WINDOW: usize = 64;
@@ -74,7 +74,7 @@ impl FlatScan {
     }
 
     pub(super) fn claim(&self, engine: &SearchEngine, stop: &AtomicBool) -> Option<usize> {
-        if stop.load(Ordering::Relaxed)
+        if stop.load(Ordering::Acquire)
             || engine.control.is_cancelled()
             || self.deadline.is_some_and(|d| engine.now() >= d)
         {
@@ -106,6 +106,10 @@ impl FlatScan {
         self.ready.notify_all();
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "take falls back to scan_file with caller scratch buffer when a slot is unclaimed"
+    )]
     pub(super) fn take(
         &self,
         idx: usize,
@@ -114,10 +118,14 @@ impl FlatScan {
         query: ScanQuery<'_>,
         bytes_left: u64,
         pool_notify: &Condvar,
+        scratch: &mut ScanScratch,
     ) -> FileScan {
         let mut inner = sage_core::sync::lock(&self.inner);
         let cap = inner.slots.len();
         loop {
+            if engine.control.is_cancelled() {
+                return FileScan::Cancelled;
+            }
             if let Some(scan) = inner.slots[idx % cap].take() {
                 inner.consumed = idx + 1;
                 let new_limit = (inner.consumed + cap).min(self.files.len());
@@ -143,6 +151,9 @@ impl FlatScan {
                 } else {
                     drop(inner);
                 }
+                if engine.control.is_cancelled() {
+                    return FileScan::Cancelled;
+                }
                 let (name, rel) = &self.files[idx];
                 return engine.scan_file(
                     workspace,
@@ -151,6 +162,7 @@ impl FlatScan {
                     name,
                     query,
                     bytes_left,
+                    scratch,
                 );
             }
             inner = self

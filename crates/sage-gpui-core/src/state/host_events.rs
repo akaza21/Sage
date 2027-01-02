@@ -10,7 +10,7 @@ use gpui::Context;
 use sage_host_protocol::event::{
     HostEvent, HostEventEnvelope, WireArtifactChange, WireArtifactsNotice,
 };
-use sage_host_protocol::id::HostId;
+use sage_host_protocol::id::{HostId, HostInstanceId};
 
 use self::map::{is_host_only_event, map_host_event_to_backend};
 use super::WorkbenchState;
@@ -24,7 +24,9 @@ impl WorkbenchState {
         }
         let mut redraw = false;
         let mut seen_proj: HashSet<(HostId, String, String)> = HashSet::new();
+        let mut resynced_in_batch: HashSet<HostInstanceId> = HashSet::new();
         for ev in events {
+            let is_surface = self.window_mode == sage_domain::chat::WorkbenchWindowMode::Surface;
             match ev {
                 RuntimeEvent::Host(envelope) => {
                     if envelope.host_id == self.active_host_id()
@@ -43,32 +45,39 @@ impl WorkbenchState {
                         ref project_id,
                         ref chat_id,
                     } = envelope.event
-                        && !seen_proj.insert((
+                    {
+                        if !seen_proj.insert((
                             envelope.host_id,
                             project_id.clone(),
                             chat_id.clone(),
-                        ))
-                    {
-                        continue;
+                        )) {
+                            continue;
+                        }
+                        redraw |= is_surface;
+                    } else if !matches!(envelope.event, HostEvent::OpenRequestsChanged) {
+                        redraw = true;
                     }
-                    let is_surface =
-                        self.window_mode == sage_domain::chat::WorkbenchWindowMode::Surface;
-                    redraw |= !matches!(
-                        envelope.event,
-                        HostEvent::OpenRequestsChanged | HostEvent::ProjectionChanged { .. }
-                    ) || (is_surface
-                        && matches!(envelope.event, HostEvent::ProjectionChanged { .. }));
-                    self.apply_host_event_envelope(envelope, cx);
+                    self.apply_host_event_envelope(envelope, &mut resynced_in_batch, cx);
                 }
                 RuntimeEvent::ConnectionChanged => {
                     self.runtime.close_terminals_closed_while_away();
                     self.refresh_host_registry();
                     self.forget_connection_errors();
                     self.ensure_thread_list(cx);
+                    // On steady-state gap reconnect (`bootstrap_loaded && bootstrap_error.is_none()`),
+                    // `session_handshake` emits `HostEvent::Resync` directly; avoid firing a second
+                    // `ResyncSnapshot` from `ConnectionChanged` (`#1414`), while still retrying any
+                    // visible chats that failed to load while disconnected.
                     if let HostId::Remote(iid) = self.active_host_id()
                         && self.runtime.is_remote_host_connected(iid)
                     {
-                        self.spawn_remote_resync(iid, cx);
+                        self.reload_failed_chats(cx);
+                        if self.needs_resync_on_reconnect(iid)
+                            && (!self.bootstrap_loaded || self.bootstrap_error.is_some())
+                            && resynced_in_batch.insert(iid)
+                        {
+                            self.spawn_remote_resync(iid, cx);
+                        }
                     }
                     redraw = true;
                 }
@@ -85,24 +94,23 @@ impl WorkbenchState {
                         ref project_id,
                         ref chat_id,
                     } = backend_ev
-                        && !seen_proj.insert((
+                    {
+                        if !seen_proj.insert((
                             self.active_host_id(),
                             project_id.clone(),
                             chat_id.clone(),
-                        ))
-                    {
-                        continue;
+                        )) {
+                            continue;
+                        }
+                        redraw |= is_surface;
+                    } else {
+                        if matches!(backend_ev, BackendEvent::Resync) {
+                            self.show_sign_in_question(cx);
+                        }
+                        if !matches!(backend_ev, BackendEvent::OpenRequestsChanged) {
+                            redraw = true;
+                        }
                     }
-                    if matches!(backend_ev, BackendEvent::Resync) {
-                        self.show_sign_in_question(cx);
-                    }
-                    let is_surface =
-                        self.window_mode == sage_domain::chat::WorkbenchWindowMode::Surface;
-                    redraw |= !matches!(
-                        backend_ev,
-                        BackendEvent::OpenRequestsChanged | BackendEvent::ProjectionChanged { .. }
-                    ) || (is_surface
-                        && matches!(backend_ev, BackendEvent::ProjectionChanged { .. }));
                     self.apply_backend_event(backend_ev, cx);
                 }
             }
@@ -117,11 +125,17 @@ impl WorkbenchState {
         envelope: HostEventEnvelope,
         cx: &mut Context<Self>,
     ) {
-        self.apply_host_event_envelope(envelope, cx);
+        let mut resynced = HashSet::new();
+        self.apply_host_event_envelope(envelope, &mut resynced, cx);
         cx.notify();
     }
 
-    fn apply_host_event_envelope(&mut self, envelope: HostEventEnvelope, cx: &mut Context<Self>) {
+    fn apply_host_event_envelope(
+        &mut self,
+        envelope: HostEventEnvelope,
+        resynced: &mut HashSet<HostInstanceId>,
+        cx: &mut Context<Self>,
+    ) {
         let host_id = envelope.host_id;
         let event = envelope.event;
         if is_host_only_event(&event) {
@@ -129,38 +143,38 @@ impl WorkbenchState {
             return;
         }
         if host_id == self.active_host_id() {
-            if matches!(event, HostEvent::Resync) {
-                self.resync_single_host(host_id, cx);
-                return;
-            }
-            if host_id.is_remote()
-                && let HostEvent::RepoStateChanged {
-                    project_id: Some(ref pid),
-                } = event
-            {
-                if self.active_repo_project().as_deref() == Some(pid.as_str()) {
-                    self.runtime.fetch_remote_repo_state_cached(host_id, pid);
+            match event {
+                HostEvent::Resync => {
+                    if !matches!(host_id, HostId::Remote(iid) if !resynced.insert(iid)) {
+                        self.resync_single_host(host_id, cx);
+                    }
                 }
-                return;
-            }
-            if host_id.is_remote()
-                && matches!(event, HostEvent::RepoStateChanged { project_id: None })
-            {
-                self.runtime.reread_pull_requests(host_id);
-                return;
-            }
-            if let Some(mapped) = map_host_event_to_backend(event) {
-                self.apply_backend_event(mapped, cx);
+                HostEvent::RepoStateChanged {
+                    project_id: Some(ref pid),
+                } if host_id.is_remote() => {
+                    if self.active_repo_project().as_deref() == Some(pid.as_str()) {
+                        self.runtime.fetch_remote_repo_state_cached(host_id, pid);
+                    }
+                }
+                HostEvent::RepoStateChanged { project_id: None } if host_id.is_remote() => {
+                    self.runtime.reread_pull_requests(host_id);
+                }
+                other => {
+                    if let Some(mapped) = map_host_event_to_backend(other) {
+                        self.apply_backend_event(mapped, cx);
+                    }
+                }
             }
             return;
         }
-        self.apply_background_host_event(host_id, event, cx);
+        self.apply_background_host_event(host_id, event, resynced, cx);
     }
 
     fn apply_background_host_event(
         &mut self,
         host_id: HostId,
         event: HostEvent,
+        resynced: &mut HashSet<HostInstanceId>,
         cx: &mut Context<Self>,
     ) {
         match event {
@@ -203,41 +217,40 @@ impl WorkbenchState {
                     self.apply_backend_event(steered, cx);
                 }
             }
-            HostEvent::Resync => match host_id {
-                HostId::Remote(iid) => self.spawn_remote_resync(iid, cx),
-                HostId::Local => self.refresh_background_local_snapshot(cx),
-            },
-            HostEvent::OpenRequestsChanged => match host_id {
-                HostId::Remote(iid) => self.spawn_remote_resync(iid, cx),
-                HostId::Local => self.refresh_background_local_open_requests(cx),
-            },
-            HostEvent::HarnessesUpdated => match host_id {
-                HostId::Remote(iid) => self.spawn_remote_resync(iid, cx),
-                HostId::Local => {
-                    self.hosts.workspaces.entry_mut(HostId::Local).harnesses =
-                        self.runtime.harness_definitions();
+            HostEvent::Resync
+            | HostEvent::OpenRequestsChanged
+            | HostEvent::HarnessesUpdated
+            | HostEvent::RepoStateChanged {
+                project_id: Some(_),
+            } if host_id.is_remote() => {
+                if let HostId::Remote(iid) = host_id
+                    && resynced.insert(iid)
+                {
+                    self.spawn_remote_resync(iid, cx);
                 }
-            },
+            }
+            HostEvent::Resync => self.refresh_background_local_snapshot(cx),
+            HostEvent::OpenRequestsChanged => self.refresh_background_local_open_requests(cx),
+            HostEvent::HarnessesUpdated => {
+                self.hosts.workspaces.entry_mut(HostId::Local).harnesses =
+                    self.runtime.harness_definitions();
+            }
             HostEvent::HarnessRefreshFinished { error } if host_id.is_local() => {
                 self.finish_harness_refresh(error, cx);
             }
             HostEvent::McpServersChanged if host_id.is_local() => {
                 self.async_refresh.mcp_servers_rev += 1;
             }
-            HostEvent::RepoStateChanged { project_id: None } => {}
             HostEvent::RepoStateChanged {
                 project_id: Some(pid),
-            } => match host_id {
-                HostId::Remote(iid) => self.spawn_remote_resync(iid, cx),
-                HostId::Local => {
-                    if let Some(snap) = self.runtime.repo_state_snapshot(HostId::Local, &pid) {
-                        let entry = self.hosts.workspaces.entry_mut(HostId::Local);
-                        if entry.active_project.as_ref().is_some_and(|p| p.id == pid) {
-                            entry.repositories = snap.status.clone();
-                        }
+            } => {
+                if let Some(snap) = self.runtime.repo_state_snapshot(HostId::Local, &pid) {
+                    let entry = self.hosts.workspaces.entry_mut(HostId::Local);
+                    if entry.active_project.as_ref().is_some_and(|p| p.id == pid) {
+                        entry.repositories = snap.status.clone();
                     }
                 }
-            },
+            }
             _ => {}
         }
     }
@@ -257,7 +270,7 @@ impl WorkbenchState {
             slot.changed_during_read = true;
             return;
         }
-        let elapsed = slot.last.map(|t| t.elapsed()).unwrap_or(min_interval);
+        let elapsed = slot.last.map_or(min_interval, |t| t.elapsed());
         if elapsed >= min_interval {
             slot.task = None;
             self.run_background_host_rail_refresh(host_id, cx);
@@ -294,21 +307,20 @@ impl WorkbenchState {
                 rt.settings().notification_preference(),
                 Ok(sage_workbench_store::NotificationPreference::BackgroundTurns)
             );
-            let snap = if !notifies && host_id.is_local() {
-                None
-            } else if host_id.is_local() {
-                cx.background_executor()
-                    .spawn(async move { rt.bootstrap().ok() })
-                    .await
-            } else {
-                rt.bootstrap_on_host(host_id).await.ok()
+            let snap = match (host_id.is_local(), notifies) {
+                (true, false) => None,
+                (true, true) => {
+                    cx.background_executor()
+                        .spawn(async move { rt.bootstrap().ok() })
+                        .await
+                }
+                (false, _) => rt.bootstrap_on_host(host_id).await.ok(),
             };
             let _ = this.update(cx, |s, cx| {
                 let mut changed = false;
                 if let Some(slot) = s.async_refresh.bg_rail_refresh.get_mut(&host_id) {
-                    slot.in_flight = false;
-                    slot.task = None;
-                    slot.last = Some(std::time::Instant::now());
+                    (slot.in_flight, slot.task, slot.last) =
+                        (false, None, Some(std::time::Instant::now()));
                     changed = std::mem::take(&mut slot.changed_during_read);
                 }
                 if s.active_host_id() == host_id {
@@ -322,12 +334,9 @@ impl WorkbenchState {
                         s.cache_remote_bootstrap(iid, &snap);
                     }
                     let ws = s.hosts.workspaces.entry_mut(host_id);
-                    ws.projects = snap.projects;
-                    ws.unscoped_chats = snap.unscoped_chats;
-                    ws.rail_dirty = true;
-                } else {
-                    s.hosts.workspaces.entry_mut(host_id).rail_dirty = true;
+                    (ws.projects, ws.unscoped_chats) = (snap.projects, snap.unscoped_chats);
                 }
+                s.hosts.workspaces.entry_mut(host_id).rail_dirty = true;
                 if host_id.is_remote() {
                     s.async_refresh.threads.host_changed(host_id);
                     s.ensure_thread_list(cx);
@@ -338,6 +347,18 @@ impl WorkbenchState {
                 cx.notify();
             });
         }));
+    }
+
+    fn apply_background_local_open_requests(
+        &mut self,
+        reqs: std::sync::Arc<[sage_acp_store::OpenRequest]>,
+    ) {
+        let entry = self.hosts.workspaces.entry_mut(HostId::Local);
+        let changed = *entry.open_requests.list() != reqs;
+        entry.open_requests.replace_list(reqs);
+        if changed {
+            self.hosts.open_requests_revision = self.hosts.open_requests_revision.wrapping_add(1);
+        }
     }
 
     pub(super) fn refresh_background_local_snapshot(&self, cx: &mut Context<Self>) {
@@ -357,8 +378,8 @@ impl WorkbenchState {
                 if s.active_host_id() == HostId::Local {
                     return;
                 }
-                let entry = s.hosts.workspaces.entry_mut(HostId::Local);
                 if let Ok(snap) = loaded.0 {
+                    let entry = s.hosts.workspaces.entry_mut(HostId::Local);
                     entry.projects = snap.projects;
                     entry.unscoped_chats = snap.unscoped_chats;
                     entry.active_project = snap.project;
@@ -366,45 +387,12 @@ impl WorkbenchState {
                     entry.bootstrap_error = None;
                 }
                 if let Ok(reqs) = loaded.1 {
-                    let changed = *entry.open_requests.list() != reqs;
-                    entry.open_requests.replace_list(reqs);
-                    if changed {
-                        s.hosts.open_requests_revision =
-                            s.hosts.open_requests_revision.wrapping_add(1);
-                    }
+                    s.apply_background_local_open_requests(reqs);
                 }
-                entry.harnesses = loaded.2;
+                s.hosts.workspaces.entry_mut(HostId::Local).harnesses = loaded.2;
                 s.async_refresh.threads.host_changed(HostId::Local);
                 s.ensure_thread_list(cx);
                 cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub(super) fn refresh_background_local_open_requests(&self, cx: &mut Context<Self>) {
-        let rt = self.runtime.clone();
-        cx.spawn(async move |this, cx| {
-            let loaded = cx
-                .background_executor()
-                .spawn(async move { rt.open_requests_for_host(HostId::Local) })
-                .await;
-            let _ = this.update(cx, |s, cx| {
-                if s.active_host_id() == HostId::Local {
-                    return;
-                }
-                if let Ok(reqs) = loaded {
-                    let entry = s.hosts.workspaces.entry_mut(HostId::Local);
-                    let changed = *entry.open_requests.list() != reqs;
-                    entry.open_requests.replace_list(reqs);
-                    if changed {
-                        s.hosts.open_requests_revision =
-                            s.hosts.open_requests_revision.wrapping_add(1);
-                    }
-                    s.async_refresh.threads.host_changed(HostId::Local);
-                    s.ensure_thread_list(cx);
-                    cx.notify();
-                }
             });
         })
         .detach();

@@ -134,7 +134,12 @@ pub fn imported_session(
     chat_id: &SageChatId,
     with_history: bool,
 ) -> Result<Option<ImportedSession>, StoreError> {
-    imported_session_in(&database.connection(), project_id, chat_id, with_history)
+    imported_session_in(
+        &database.read_connection(),
+        project_id,
+        chat_id,
+        with_history,
+    )
 }
 
 pub(super) fn imported_session_in(
@@ -159,7 +164,7 @@ pub fn imported_threads(
     database: &Database,
     project_id: &SageProjectId,
 ) -> Result<Vec<String>, StoreError> {
-    Ok(database.connection().rows(
+    Ok(database.read_connection().rows(
         "SELECT s.external_session_id FROM acp_imported_histories i
          JOIN agent_sessions s ON s.id=i.session_id
          WHERE s.project_id=?1 AND s.external_session_id IS NOT NULL

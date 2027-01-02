@@ -15,11 +15,14 @@ mod curated_themes;
 mod custom_acp;
 mod data_ops;
 mod data_page;
+mod data_storage;
+mod data_storage_model;
 mod dismiss;
 mod editor_languages;
 mod editor_option_row;
 mod editor_options;
 mod editor_options_tab;
+mod editor_section;
 mod harness_access;
 mod harness_actions;
 mod harness_card;
@@ -48,7 +51,12 @@ mod voice;
 
 pub use self::actions::should_poll_resources;
 pub use self::curated_themes::{CURATED_THEMES, CuratedTheme, active_curated_theme_id};
+pub use self::data_storage_model::{
+    AggregatedCleanupPreview, QuotaDisplayRow, build_storage_headroom_rows, format_quota_meter,
+    quota_dimension_label, severity_label,
+};
 pub use self::editor_options::EditorOptions;
+use self::editor_section::render_editor_section;
 pub use self::harness_actions::{join_multiline_args, parse_multiline_args};
 pub use self::harness_readiness::{
     HarnessAuthDisplay, HarnessCardState, HarnessSummaryCounts, ModelMenuEmptyState,
@@ -62,8 +70,8 @@ pub use self::probes::RESOURCES_AUTO_POLL_INTERVAL_SECS;
 pub use self::resources::{format_cpu_percent, format_process_count};
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, Global, InteractiveElement as _, IntoElement,
-    ParentElement, Render, Styled, Subscription, Task, Window, div, px,
+    Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Task, Window, div,
+    px,
 };
 use gpui_component::{
     h_flex,
@@ -163,6 +171,7 @@ pub struct SettingsView {
     pub(super) archived_page: usize,
     pub(super) archived_busy: bool,
     pub(super) archived_task: Option<Task<()>>,
+    data_storage: data_storage_model::DataStorageState,
     pub(super) voice_prefs: VoicePreferences,
     pub(in crate::settings) voice_probe: Option<VoiceRuntimeStatus>,
     pub(super) voice_devices: Vec<VoiceInputDevice>,
@@ -269,89 +278,6 @@ impl Render for SettingsView {
                     .child(pane),
             )
     }
-}
-
-#[derive(Default)]
-struct EditorLanguagesHost {
-    view: Option<Entity<editor_languages::EditorLanguagesView>>,
-    show_languages: bool,
-    workspace_layer: bool,
-}
-impl Global for EditorLanguagesHost {}
-
-fn render_editor_section(
-    settings: &SettingsView,
-    options_body: AnyElement,
-    pal: sage_gpui_core::theme::SagePalette,
-    window: &mut Window,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    if !cx.has_global::<EditorLanguagesHost>() {
-        cx.set_global(EditorLanguagesHost::default());
-    }
-    let state = settings.state.clone();
-    let requested = sage_gpui_core::workbench_shared::take_editor_languages_tab_request(cx);
-    let (show_langs, ws_layer, view) = {
-        let h = cx.global_mut::<EditorLanguagesHost>();
-        if requested {
-            h.show_languages = true;
-        }
-        (h.show_languages, h.workspace_layer, h.view.clone())
-    };
-    let lang_view = view.unwrap_or_else(|| {
-        let e = cx.new(|cx| editor_languages::EditorLanguagesView::new(state.clone(), window, cx));
-        cx.global_mut::<EditorLanguagesHost>().view = Some(e.clone());
-        e
-    });
-    let pill = |id, l, on, show| {
-        let click = cx.listener(move |_, _, _, cx| {
-            cx.global_mut::<EditorLanguagesHost>().show_languages = show;
-            cx.notify();
-        });
-        ui::segment_pill(id, l, None, on, ui::SegmentSize::Regular, pal, click)
-    };
-    let tabs = ui::segmented_bar(pal)
-        .child(pill(
-            "settings-editor-subtab-options",
-            "Options",
-            !show_langs,
-            false,
-        ))
-        .child(pill(
-            "settings-editor-subtab-languages",
-            "Languages",
-            show_langs,
-            true,
-        ));
-    let body = if show_langs {
-        let card = sections::render_lsp_mode_card(
-            &state,
-            ws_layer,
-            pal,
-            |ws, cx| {
-                cx.global_mut::<EditorLanguagesHost>().workspace_layer = ws;
-                cx.notify();
-            },
-            cx,
-        );
-        rows::page(
-            "Languages",
-            "Native LSP servers, on-save linters, integrity-checked downloads, and path overrides.",
-            pal,
-        )
-        .debug_selector(|| "settings-editor-languages-page".to_owned())
-        .child(card)
-        .child(lang_view)
-        .into_any_element()
-    } else {
-        options_body
-    };
-    v_flex()
-        .w_full()
-        .gap(px(16.0))
-        .child(h_flex().justify_start().child(tabs))
-        .child(body)
-        .into_any_element()
 }
 
 fn render_lsp_dl_progress(

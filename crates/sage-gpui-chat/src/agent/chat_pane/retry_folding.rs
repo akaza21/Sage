@@ -1,29 +1,25 @@
 //! The rows of a chat: one for each turn, with the failed attempts before it folded.
 
-use std::collections::HashMap;
-
 use gpui::{AnyElement, App, Entity, InteractiveElement, IntoElement, ParentElement, Styled, px};
 use gpui_component::{h_flex, v_flex};
 use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_acp_protocol::lifecycle::{Residency, ToolState, TurnState, TurnTerminalReason};
-use sage_acp_store::{ItemContent, TurnProjection};
+use sage_acp_protocol::lifecycle::{Residency, TurnState, TurnTerminalReason};
+use sage_acp_store::TurnProjection;
 use sage_core::text::counted;
 use sage_domain::harness::{HarnessBrand, HarnessDefinition, HarnessInstallState};
 use sage_ui_model::TurnViewModel;
 
 use super::ChatPane;
 use super::find_cache::FindMatch;
-use super::folded_attempts::compute_retry_folding;
 use super::folds::{flip, fold_header, folds};
 use super::image_cache::TurnImages;
-use super::tool_families::{ToolFamily, tool_family};
+use super::prep_cache::PreparedTranscript;
+use super::shimmer::ShimmerClock;
 use super::turn::render_turn;
 use super::turn_actions::{TurnActionInput, resolve_turn_message_actions};
 use super::turn_ctx::TurnRenderCtx;
 use super::turn_window::{TurnFrame, render_resting_turn};
-use sage_gpui_core::state::{
-    LoadedChat, WorkbenchState, is_edit_made, resolve_harness_id_for_binding,
-};
+use sage_gpui_core::state::{LoadedChat, WorkbenchState};
 use sage_gpui_core::theme::SagePalette;
 use sage_gpui_core::ui::{fold_icon, words};
 
@@ -34,7 +30,8 @@ pub(super) struct LoadedChatBodyProps {
     pub active_pid: Option<String>,
     pub active_find: Option<FindMatch>,
     pub find_query: Option<String>,
-    pub shimmer_phase: f32,
+    pub shimmer_clock: Option<Entity<ShimmerClock>>,
+    pub transcript_sig: u64,
 }
 
 fn render_failed_attempts_disclosure(
@@ -77,51 +74,13 @@ pub(super) struct ChronologicalTurnsRenderArgs<'a> {
     pub chat: &'a LoadedChat,
     pub chat_key: &'a str,
     pub state_snap: &'a WorkbenchState,
+    pub chrono_turns: &'a [(&'a TurnViewModel, &'a TurnProjection, bool)],
+    pub prepared: &'a PreparedTranscript,
     pub images: &'a [TurnImages],
     pub props: &'a LoadedChatBodyProps,
     pub chat_running: bool,
     pub has_pending_send: bool,
     pub cx: &'a App,
-}
-
-/// What goes away when a chat is rewound to before a turn.
-#[derive(Clone, Copy, Default)]
-struct Removed {
-    turns: usize,
-    has_file_changes: bool,
-    has_command_changes: bool,
-    next_turn_has_target: bool,
-}
-
-fn removed_by_rewind(turns: &[(&TurnViewModel, &TurnProjection, bool)]) -> Vec<Removed> {
-    let mut sessions = HashMap::<&str, (Removed, bool)>::new();
-    let removed = turns.iter().rev().map(|(_, turn, _)| {
-        let session = turn.session_id.as_str();
-        let (removed, next_has_target) = sessions.entry(session).or_default();
-        let items = turn.items.as_slice();
-        let changes = items.iter().filter(|item| is_edit_made(item));
-        let changes = changes.filter_map(|item| match &item.content {
-            ItemContent::FileChangeDiff { changes, .. } => Some(changes.as_slice()),
-            _ => None,
-        });
-        for change in changes.flatten() {
-            removed.has_command_changes |= change.by_command;
-            removed.has_file_changes |= !change.by_command;
-        }
-        removed.has_file_changes |= items.iter().any(|item| {
-            let ItemContent::ToolCall { presentation, .. } = &item.content else {
-                return false;
-            };
-            item.tool_state == Some(ToolState::Completed)
-                && tool_family(presentation) == ToolFamily::Edited
-        });
-        removed.turns += 1;
-        removed.next_turn_has_target = std::mem::replace(next_has_target, turn.conversation_target);
-        *removed
-    });
-    let mut removed: Vec<_> = removed.collect();
-    removed.reverse();
-    removed
 }
 
 pub(super) fn render_chronological_turn_rows(
@@ -136,33 +95,19 @@ pub(super) fn render_chronological_turn_rows(
         .resize_anchor
         .measured_width()
         .is_some_and(|width| width < px(360.0));
-    let chrono_turns = pane_ref.earlier_turns.chronological_turns(args.chat);
+    let chrono_turns = args.chrono_turns;
     let total_turns = chrono_turns.len();
     let chat_id = args.props.chat_id.as_deref();
-    let retry_folding = compute_retry_folding(&chrono_turns, args.state_snap.transcript_display);
+    let retry_folding = &args.prepared.retry_folding;
     let harnesses = &args.state_snap.harnesses;
-    let earlier = pane_ref.earlier_turns.pages.iter().map(|entry| &entry.page);
-    let pages = std::iter::once(args.chat.page.as_ref()).chain(earlier);
-    let author_of = |turn: &TurnProjection| -> Option<&HarnessDefinition> {
-        let mut sessions = pages.clone().flat_map(|page| page.sessions.as_slice());
-        let session = sessions.find(|session| session.id == turn.session_id)?;
-        let id = resolve_harness_id_for_binding(harnesses, session.binding_id.as_str())?;
-        harnesses.iter().find(|harness| harness.id == id)
+    let author_at = |idx: usize| -> Option<&HarnessDefinition> {
+        let hid = args.prepared.author_harness_ids.get(idx)?.as_deref()?;
+        harnesses.iter().find(|harness| harness.id == hid)
     };
-    let authors: Vec<_> = (chrono_turns.iter())
-        .map(|(_, turn, _)| author_of(turn))
-        .collect();
     let chosen_harness = args.state_snap.harness_for_chat(args.chat_key);
-    let harness_of = |idx: usize| authors[idx].or(chosen_harness);
-    let mut offset = 0;
-    let base_offsets: Vec<_> = (chrono_turns.iter())
-        .map(|(_, turn, _)| {
-            let before = offset;
-            offset += turn.items.as_slice().len();
-            before
-        })
-        .collect();
-    let removed = removed_by_rewind(&chrono_turns);
+    let harness_of = |idx: usize| author_at(idx).or(chosen_harness);
+    let base_offsets = &args.prepared.base_offsets;
+    let removed = &args.prepared.removed;
     let is_auth_recovered = |idx: usize| {
         let turn = chrono_turns[idx].1;
         let reason = turn.terminal_reason.as_ref();
@@ -187,27 +132,7 @@ pub(super) fn render_chronological_turn_rows(
         args.state_snap.effective_access_mode_for(id, false) == SessionAccessMode::ReadOnly
     });
     let in_flight = chat_id.is_some_and(|id| args.state_snap.fork_rewind_in_flight.contains(id));
-    let parent_chat_exists = args.chat.page.forked_from.as_ref().is_none_or(|parent| {
-        let projects = args.state_snap.projects.iter();
-        let projects = projects.chain(&args.state_snap.unscoped_chats);
-        let mut chats = projects.flat_map(|project| {
-            let open = project.rail_chats.iter().map(|chat| &chat.id);
-            open.chain(project.rail_archived.iter().map(|chat| &chat.id))
-        });
-        let in_listed = args
-            .state_snap
-            .thread_list()
-            .rows()
-            .iter()
-            .any(|row| row.chat_ids.iter().any(|id| id == parent.as_str()));
-        let in_local_db = args.state_snap.active_host_id().is_local()
-            && sage_acp_store::chat_exists(
-                args.state_snap.runtime.engine().database(),
-                parent.as_str(),
-            )
-            .unwrap_or(false);
-        chats.any(|id| id == parent.as_str()) || in_listed || in_local_db
-    });
+    let parent_chat_exists = args.prepared.parent_chat_exists;
     let actions_of = |idx: usize, is_latest: bool| {
         let (turn, removed) = (chrono_turns[idx].1, removed[idx]);
         let page = &args.chat.page;
@@ -254,7 +179,7 @@ pub(super) fn render_chronological_turn_rows(
                 .and_then(|harness| harness.brand)
                 .or(args.props.harness_brand),
             harness_display_name: harness.map(|harness| harness.name.as_str()),
-            author: authors[idx],
+            author: author_at(idx),
             chat_running: args.chat_running,
             is_latest_turn: is_latest,
             read_only: false,
@@ -264,7 +189,7 @@ pub(super) fn render_chronological_turn_rows(
             base_item_idx: base_offsets[idx],
             active_find: args.props.active_find,
             find_query: args.props.find_query.as_deref(),
-            shimmer_phase: args.props.shimmer_phase,
+            shimmer_clock: args.props.shimmer_clock.as_ref(),
             transcript_display: args.state_snap.transcript_display,
             turn_actions: turn_actions.flatten().unwrap_or_default(),
             images: &args.images[idx],

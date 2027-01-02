@@ -14,6 +14,11 @@ doctest = false
 name = "voice_worker_contracts"
 harness = false
 
+[[test]]
+name = "download_dedup_and_resume_contracts"
+path = "tests/download_dedup_and_resume_contracts.rs"
+required-features = ["test-support"]
+
 [lints]
 workspace = true
 
@@ -33,6 +38,9 @@ url.workspace = true
 
 [dev-dependencies]
 sage-test-support.workspace = true
+
+[features]
+test-support = []
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2.workspace = true

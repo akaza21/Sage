@@ -46,6 +46,15 @@ impl Inputs {
     }
 
     pub(in crate::surface) fn still_match(&self, state: &WorkbenchState) -> bool {
+        self.revision == state.thread_list().revision() && self.non_revision_inputs_match(state)
+    }
+
+    /// True when only `ThreadList::revision()` advanced (enabling O(delta) in-place patching `#1395`).
+    pub(in crate::surface) fn only_thread_list_changed(&self, state: &WorkbenchState) -> bool {
+        self.revision != state.thread_list().revision() && self.non_revision_inputs_match(state)
+    }
+
+    fn non_revision_inputs_match(&self, state: &WorkbenchState) -> bool {
         let list = state.thread_list();
         let host_match = self.active_host_id == state.active_host_id()
             && self.hosts_revision == state.hosts.hosts_revision
@@ -54,8 +63,7 @@ impl Inputs {
                 .connected_hosts
                 .iter()
                 .all(|(h, was)| *was == state.is_host_connected(h));
-        self.revision == list.revision()
-            && self.loaded == list.loaded()
+        self.loaded == list.loaded()
             && self.error.as_deref() == list.error()
             && self.pull_requests == state.pr_revision
             && self.done == state.done_chat_ids

@@ -12,15 +12,13 @@ pub mod columns;
 pub mod database;
 #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
 mod database_guards;
+mod database_lifecycle;
 #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
 pub mod error;
 #[cfg(not(any(test, feature = "store-sql", feature = "test-support")))]
 #[expect(unreachable_pub, reason = "pub under store-sql or test-support")]
 pub(crate) mod error;
-#[cfg_attr(
-    not(any(test, feature = "store-sql", feature = "test-support")),
-    expect(dead_code, reason = "used under store-sql or test-support")
-)]
+pub mod metrics;
 pub mod physical_storage;
 pub mod provider_usage;
 #[cfg(any(test, feature = "store-sql", feature = "test-support"))]

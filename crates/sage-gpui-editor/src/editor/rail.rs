@@ -48,6 +48,7 @@ pub(super) struct EditorRail {
     pub(super) timeline: Entity<Timeline>,
     live_width: Option<f32>,
     last_mode: WorkbenchWindowMode,
+    last_host_id: sage_host_protocol::id::HostId,
     shown_roots: Vec<String>,
     pub(super) visits: u64,
     shows_branch_pr: bool,
@@ -85,13 +86,14 @@ impl EditorRail {
             cx.new(|_| Timeline::new(state.clone())),
             cx.new(|_| PullRequestFiles::new(state.clone())),
         );
-        let (mode, git_rev, exp_rev, settings_rev, branch_pr, default_view_mode) = {
+        let (mode, host_id, git_rev, exp_rev, settings_rev, branch_pr, default_view_mode) = {
             let st = state.read(cx);
             st.runtime
                 .lsp()
                 .set_editor_active(st.window_mode == WorkbenchWindowMode::Editor);
             (
                 st.window_mode,
+                st.active_host_id(),
                 st.git_revision,
                 st.explorer_revision,
                 st.editor_settings_revision,
@@ -134,6 +136,7 @@ impl EditorRail {
             timeline,
             live_width: None,
             last_mode: mode,
+            last_host_id: host_id,
             shown_roots: Vec::new(),
             visits: 0,
             shows_branch_pr: branch_pr,
@@ -287,7 +290,11 @@ impl EditorRail {
         if in_editor {
             self.revealed_resource = active;
         }
-        if pid.as_deref() != self.explorer.tree.project_id() {
+        let host_changed = {
+            let next_host = self.state.read(cx).active_host_id();
+            std::mem::replace(&mut self.last_host_id, next_host) != next_host
+        };
+        if host_changed || pid.as_deref() != self.explorer.tree.project_id() {
             self.search.clear();
             self.git.reset_ephemeral();
             self.explorer

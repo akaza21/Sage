@@ -114,6 +114,13 @@ pub(super) fn search_chats_for_host(
     let query = query.trim();
     let needle = query.to_lowercase();
     let (mut found, mut searched) = (Vec::new(), SearchedTexts::All);
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(control.is_cancelled()));
+    let watch_flag = std::sync::Arc::clone(&cancel);
+    let watch_control = control.clone();
+    let watch = runtime.tokio_handle().spawn(async move {
+        watch_control.cancelled().await;
+        watch_flag.store(true, std::sync::atomic::Ordering::Release);
+    });
     let mut together = projects.chunks(if host_id.is_remote() {
         MAX_PROJECTS_PER_REQUEST
     } else {
@@ -123,7 +130,10 @@ pub(super) fn search_chats_for_host(
         && let Some(projects) = together.next()
     {
         let ids = projects.iter().map(|project| project.id.clone()).collect();
-        let texts = runtime.search_chat_texts(host_id, ids, query);
+        let texts = runtime.search_chat_texts_cancellable(host_id, ids, query, Some(&cancel));
+        if control.is_cancelled() {
+            break;
+        }
         let mut texts: HashMap<_, _> = texts.unwrap_or_default().into_iter().collect();
         for project in projects {
             let (texts, searched_here) = texts
@@ -134,6 +144,7 @@ pub(super) fn search_chats_for_host(
             found.extend(text_matches(project, texts, &needle));
         }
     }
+    watch.abort();
     (best_first(one_per_chat(found)), searched)
 }
 

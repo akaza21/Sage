@@ -202,7 +202,6 @@ pub(super) fn fold_cross_host_rows(
                 chat_id: child_id,
                 project_id: child.thread.project_id.clone(),
                 host_id: child.host_id,
-                offline_cached: child.offline_cached,
                 title: child.thread.title.clone(),
                 updated_at: child.settled_at.max(child.thread.updated_at),
                 work,

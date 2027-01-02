@@ -65,18 +65,29 @@ impl QuickOpen {
         self.text_search = control.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
             loop {
+                let mut retry_delay = None;
                 if rounds > 0 {
-                    let (runtime, control) = (runtime.clone(), control.clone());
+                    if control.is_cancelled() {
+                        return;
+                    }
+                    let (runtime, bg_control) = (runtime.clone(), control.clone());
                     let (projects, query) = (projects.clone(), query.clone());
                     let found = cx
                         .background_spawn(async move {
-                            search_chats_for_host(&runtime, host_id, &projects, &query, &control)
+                            search_chats_for_host(&runtime, host_id, &projects, &query, &bg_control)
                         })
                         .await;
-                    rounds = match found.1 {
-                        SearchedTexts::OutOfTime => rounds - 1,
-                        _ => 0,
-                    };
+                    if control.is_cancelled() {
+                        return;
+                    }
+                    match found.1 {
+                        SearchedTexts::OutOfTime => rounds -= 1,
+                        SearchedTexts::Indexing => {
+                            rounds -= 1;
+                            retry_delay = Some(std::time::Duration::from_millis(80));
+                        }
+                        _ => rounds = 0,
+                    }
                     let _ = this.update(cx, |this, cx| {
                         this.chats.show(found, rounds > 0);
                         this.list_found(cx);
@@ -92,8 +103,11 @@ impl QuickOpen {
                         .await;
                     let _ = this.update(cx, |this, cx| this.add_statuses(rails, cx));
                 }
-                if rounds == 0 {
+                if rounds == 0 || control.is_cancelled() {
                     return;
+                }
+                if let Some(delay) = retry_delay {
+                    cx.background_executor().timer(delay).await;
                 }
             }
         }));
@@ -148,83 +162,62 @@ impl QuickOpen {
                 }
                 out.extend(items);
             };
+            let empty = trimmed.is_empty();
+            let pick = |when_empty: &'static str, when_query: &'static str| {
+                if empty { when_empty } else { when_query }
+            };
             match self.scope {
                 SearchScope::All => {
-                    let title = if trimmed.is_empty() {
-                        "Recent threads"
-                    } else {
-                        "Threads"
-                    };
                     let threads = Entry::threads(
                         &hits[..hits.len().min(MAX_THREADS)],
                         query,
                         &self.rails,
                         state,
                     );
-                    push_group(&mut all, threads, title);
-                    if !trimmed.is_empty() {
+                    push_group(&mut all, threads, pick("Recent threads", "Threads"));
+                    if !empty {
                         let mut projects = project_entries(state, trimmed);
                         projects.truncate(MAX_ALL_PROJECTS);
                         push_group(&mut all, projects, "Projects");
                     }
-                    let art_cap = if trimmed.is_empty() {
+                    let art_cap = if empty {
                         MAX_ALL_RECENT_ARTIFACTS
                     } else {
                         MAX_ALL_ARTIFACTS
-                    };
-                    let art_title = if trimmed.is_empty() {
-                        "Recent artifacts"
-                    } else {
-                        "Artifacts"
                     };
                     let arts = artifact_entries(
                         &self.artifacts[..self.artifacts.len().min(art_cap)],
                         trimmed,
                         show_host,
                     );
-                    push_group(&mut all, arts, art_title);
+                    push_group(&mut all, arts, pick("Recent artifacts", "Artifacts"));
                 }
-                SearchScope::Threads => {
-                    let title = if trimmed.is_empty() {
-                        "Recent threads"
-                    } else {
-                        "Threads"
-                    };
-                    push_group(
-                        &mut all,
-                        Entry::threads(hits, query, &self.rails, state),
-                        title,
-                    );
-                }
-                SearchScope::Artifacts => {
-                    let title = if trimmed.is_empty() {
-                        "Recent artifacts"
-                    } else {
-                        "Artifacts"
-                    };
-                    push_group(
-                        &mut all,
-                        artifact_entries(&self.artifacts, trimmed, show_host),
-                        title,
-                    );
-                }
+                SearchScope::Threads => push_group(
+                    &mut all,
+                    Entry::threads(hits, query, &self.rails, state),
+                    pick("Recent threads", "Threads"),
+                ),
+                SearchScope::Artifacts => push_group(
+                    &mut all,
+                    artifact_entries(&self.artifacts, trimmed, show_host),
+                    pick("Recent artifacts", "Artifacts"),
+                ),
                 SearchScope::Projects => {
                     push_group(&mut all, project_entries(state, trimmed), "Projects");
                 }
-                SearchScope::Messages => {
+                SearchScope::Messages if !empty => {
                     let msgs: Vec<_> = hits
                         .iter()
                         .filter(|hit| hit.snippet.is_some())
                         .cloned()
                         .collect();
-                    if !trimmed.is_empty() {
-                        push_group(
-                            &mut all,
-                            Entry::threads(&msgs, query, &self.rails, state),
-                            "Messages",
-                        );
-                    }
+                    push_group(
+                        &mut all,
+                        Entry::threads(&msgs, query, &self.rails, state),
+                        "Messages",
+                    );
                 }
+                SearchScope::Messages => {}
             }
             all
         };

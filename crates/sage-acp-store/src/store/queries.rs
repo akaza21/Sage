@@ -44,7 +44,7 @@ pub fn session_binding_id(
     database: &Database,
     session_id: &str,
 ) -> Result<Option<String>, StoreError> {
-    Ok(database.connection().maybe(
+    Ok(database.read_connection().maybe(
         "SELECT binding_id FROM agent_sessions WHERE id=?1",
         [session_id],
     )?)
@@ -58,7 +58,7 @@ pub fn session_binding_ids<'a>(
     if ids.is_empty() {
         return HashMap::new();
     }
-    let connection = database.connection();
+    let connection = database.read_connection();
     let json = serde_json::json!(ids).to_string();
     connection
         .cached_rows::<(String, String)>(
@@ -74,7 +74,7 @@ pub fn latest_active_turn_for_chat(
     project_id: &str,
     chat_id: &str,
 ) -> Result<Option<(String, String, u64, String)>, StoreError> {
-    let turn: Option<(String, String, i64, String)> = database.connection().maybe(
+    let turn: Option<(String, String, i64, String)> = database.read_connection().maybe(
         "SELECT s.binding_id, t.session_id, t.runtime_epoch, t.id
          FROM turns t
          JOIN agent_sessions s ON s.id = t.session_id
@@ -92,7 +92,7 @@ pub fn session_capabilities_json(
     project_id: &str,
     chat_id: &str,
 ) -> Result<Option<String>, StoreError> {
-    capabilities_in(&database.connection(), session_id, project_id, chat_id)
+    capabilities_in(&database.read_connection(), session_id, project_id, chat_id)
 }
 
 fn capabilities_in(
@@ -114,7 +114,7 @@ pub fn undoable_turn_capabilities(
     session: &str,
     turn: &str,
 ) -> Result<Option<String>, StoreError> {
-    let connection = database.connection();
+    let connection = database.read_connection();
     crate::store::turn_undo::intent::ensure_settled_in(&connection, project, chat)?;
     if !crate::is_undoable_turn(&connection, project, chat, session, turn)? {
         return Ok(None);
@@ -133,7 +133,7 @@ pub fn child_thread_parent_id(
     runtime_epoch: i64,
     agent_key: &str,
 ) -> Result<Option<String>, StoreError> {
-    Ok(database.connection().maybe(
+    Ok(database.read_connection().maybe(
         "SELECT o.parent_thread_id FROM acp_child_thread_bindings b
          JOIN acp_child_thread_owners o ON o.native_child_thread_id=b.native_child_thread_id
          WHERE b.item_id=?1 AND b.project_id=?2 AND b.chat_id=?3
@@ -158,7 +158,7 @@ pub fn turn_client_intent_id(
     session_id: &str,
     turn_id: &str,
 ) -> Result<Option<String>, StoreError> {
-    Ok(database.connection().maybe(
+    Ok(database.read_connection().maybe(
         "SELECT client_intent_id FROM turns WHERE session_id=?1 AND id=?2",
         params![session_id, turn_id],
     )?)
@@ -169,7 +169,7 @@ pub fn background_output_session_and_activity(
     owner: &RuntimeOwner,
     task: &str,
 ) -> Result<Option<(String, String, Option<ExternalId>)>, StoreError> {
-    let connection = database.connection();
+    let connection = database.read_connection();
     let (s, p, c) = (
         owner.session_id.as_str(),
         owner.project_id.as_str(),
@@ -198,7 +198,7 @@ pub fn background_output_tool_payload(
     owner: &RuntimeOwner,
     external_item_id: &str,
 ) -> Result<Option<String>, StoreError> {
-    Ok(database.connection().maybe(
+    Ok(database.read_connection().maybe(
         "SELECT payload_json FROM items
              WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND runtime_epoch=?4
                AND external_item_id=?5 AND kind='toolCall'
@@ -212,18 +212,28 @@ pub fn load_chat_statuses(
     project_id: SageProjectId,
     chat_ids: Vec<SageChatId>,
 ) -> Result<Vec<ChatStatus>, StoreError> {
-    let connection = database.read_connection();
+    if chat_ids.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut seen = HashSet::with_capacity(chat_ids.len());
-    let mut statuses = Vec::with_capacity(chat_ids.len());
+    let mut ordered = Vec::with_capacity(chat_ids.len());
     for chat_id in chat_ids {
-        if !seen.insert(chat_id.as_str().to_owned()) {
-            continue;
+        if seen.insert(chat_id.as_str().to_owned()) {
+            ordered.push(chat_id);
         }
-        let welcome = crate::legacy_welcome_turn_id(&connection, chat_id.as_str())?;
-        match load_chat_status(&connection, project_id.clone(), chat_id, welcome.as_deref()) {
-            Ok(status) => statuses.push(status),
-            Err(StoreError::Conflict("chat")) => {}
-            Err(error) => return Err(error),
+    }
+    let pairs: Vec<(&str, &str)> = ordered
+        .iter()
+        .map(|chat_id| (project_id.as_str(), chat_id.as_str()))
+        .collect();
+    let connection = database.read_connection();
+    let (mut by_key, _) = super::status_batch::load_chat_statuses_in(&connection, &pairs)?;
+    let mut statuses = Vec::with_capacity(by_key.len());
+    for chat_id in ordered {
+        if let Some(status) =
+            by_key.remove(&(project_id.as_str().to_owned(), chat_id.as_str().to_owned()))
+        {
+            statuses.push(status);
         }
     }
     Ok(statuses)

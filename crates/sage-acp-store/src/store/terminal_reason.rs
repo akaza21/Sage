@@ -130,6 +130,41 @@ pub(super) fn latest_kind(
     Ok(raw.as_deref().map(stored_kind))
 }
 
+pub(super) fn latest_kinds_batch(
+    connection: &rusqlite::Connection,
+    keys: &[(&str, &str, i64)],
+) -> Result<std::collections::HashMap<(String, String, i64), TurnTerminalReason>, StoreError> {
+    if keys.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let payload = serde_json::to_string(keys)
+        .map_err(|_| StoreError::Corrupt("terminal reason batch key"))?;
+    let mut stmt = connection.prepare_cached(
+        "WITH requested(session_id, turn_id, runtime_epoch) AS (
+           SELECT DISTINCT json_extract(value, '$[0]'),
+                           json_extract(value, '$[1]'),
+                           CAST(json_extract(value, '$[2]') AS INTEGER)
+           FROM json_each(?1)
+         )
+         SELECT tr.session_id, tr.turn_id, tr.runtime_epoch, tr.kind
+         FROM requested r
+         JOIN acp_turn_terminal_reasons tr
+           ON tr.session_id = r.session_id
+          AND tr.runtime_epoch = r.runtime_epoch
+          AND tr.turn_id = r.turn_id",
+    )?;
+    let mut rows = stmt.query([payload])?;
+    let mut out = std::collections::HashMap::with_capacity(keys.len());
+    while let Some(row) = rows.next()? {
+        let session_id: String = row.get(0)?;
+        let turn_id: String = row.get(1)?;
+        let runtime_epoch: i64 = row.get(2)?;
+        let kind: String = row.get(3)?;
+        out.insert((session_id, turn_id, runtime_epoch), stored_kind(&kind));
+    }
+    Ok(out)
+}
+
 pub(super) fn stored_kind(kind: &str) -> TurnTerminalReason {
     TurnTerminalReason::parse(kind).unwrap_or(TurnTerminalReason::CancelledByUser)
 }

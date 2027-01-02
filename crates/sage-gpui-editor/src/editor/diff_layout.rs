@@ -3,7 +3,6 @@ use std::sync::Arc;
 use gpui::{AnyElement, Context, Entity, prelude::*};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{ActiveTheme as _, Sizable as _, h_flex};
-use sage_domain::editor::FileDiff;
 use sage_git::diff::GitDiffScope;
 
 use sage_gpui_core::runtime::BackendRuntime;
@@ -12,7 +11,7 @@ use sage_gpui_core::theme::{SagePalette, ui_px};
 
 use super::code_options::{CodeOptions, shows_side_by_side};
 use super::diff_model::{DIFF_CHUNK_STEP, PreparedDiff};
-use super::diff_syntax::{LoadedDiff, load_diff};
+use super::diff_syntax::{DiffSyntax, LoadedDiff, load_diff};
 use super::diff_tab::{DiffTabView, revisions};
 use super::git_rules::is_safe_discard;
 use super::review_bar::reviewed_chat;
@@ -59,7 +58,10 @@ impl DiffTabView {
             }
         }
         if visible && std::mem::take(&mut self.needs_reload) && !reloaded {
+            self.needs_rehighlight = false;
             self.reload(cx);
+        } else if visible && std::mem::take(&mut self.needs_rehighlight) && !reloaded {
+            self.rehighlight_only(cx);
         }
         let mut changed = false;
         if settings_rev != self.last_settings_rev {
@@ -84,13 +86,48 @@ impl DiffTabView {
         if self.code_theme == cx.theme().highlight_theme {
             return;
         }
+        self.code_theme = cx.theme().highlight_theme.clone();
         self.cached_options = CodeOptions::read(&self.state.read(cx).editor_settings, cx);
-        if self.is_visible_in_editor(self.state.read(cx)) {
-            self.needs_reload = false;
-            self.reload(cx);
-        } else {
-            self.needs_reload = true;
+        if self.patch.is_none() || self.needs_reload {
+            if self.is_visible_in_editor(self.state.read(cx)) {
+                self.needs_reload = false;
+                self.needs_rehighlight = false;
+                self.reload(cx);
+            } else {
+                self.needs_reload = true;
+            }
+            return;
         }
+        if self.is_visible_in_editor(self.state.read(cx)) {
+            self.needs_rehighlight = false;
+            self.rehighlight_only(cx);
+        } else {
+            self.needs_rehighlight = true;
+        }
+    }
+
+    pub(super) fn rehighlight_only(&mut self, cx: &mut Context<Self>) {
+        self.syntax_gen = self.syntax_gen.wrapping_add(1);
+        let syntax_gen = self.syntax_gen;
+        let Some(Ok(patch)) = self.patch.as_ref() else {
+            self.syntax_task = None;
+            return;
+        };
+        let patch = Arc::clone(patch);
+        let path = self.resource.relative_path.clone();
+        let theme = self.code_theme.clone();
+        self.syntax_task = Some(cx.spawn(async move |this, cx| {
+            let syntax = cx
+                .background_spawn(async move { DiffSyntax::of(patch.file_diff(), &path, &theme) })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                if view.syntax_gen == syntax_gen {
+                    view.syntax_task = None;
+                    view.surface.syntax = syntax;
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     pub(super) fn follow_layout(&mut self, cx: &mut Context<Self>) {
@@ -152,18 +189,23 @@ impl DiffTabView {
 
     pub(super) fn rebuild_prepared(&mut self, cx: &mut Context<Self>) {
         let generation = self.next_prepare_gen();
-        let Some(shared) = self.shared_diff.clone() else {
+        let Some(Ok(patch)) = self
+            .patch
+            .as_ref()
+            .filter(|res| res.as_ref().is_ok_and(|patch| !patch.is_empty_or_binary()))
+        else {
             self.prepare_task = None;
             self.surface.set_prepared(None);
             return;
         };
+        let patch = Arc::clone(patch);
         let split_mode = self.split_mode && !self.shares_window;
         let max_lines = self.max_lines;
         let open_folds = self.surface.open_folds.clone();
         self.prepare_task = Some(cx.spawn(async move |this, cx| {
             let prepared = cx
                 .background_spawn(async move {
-                    PreparedDiff::build_folded(&shared, split_mode, max_lines, &open_folds)
+                    PreparedDiff::project(&patch, split_mode, max_lines, Some(&open_folds))
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
@@ -194,15 +236,31 @@ impl DiffTabView {
 
     pub(super) fn diff_loader(&self) -> impl FnOnce(&BackendRuntime) -> LoadedDiff + Send + use<> {
         let (project_id, resource) = (self.project_id.clone(), self.resource.clone());
-        let (scope, reviewed) = (self.scope.clone(), self.reviewed.clone());
+        let (scope, reviewed, revs) = (
+            self.scope.clone(),
+            self.reviewed.clone(),
+            self.last_revisions,
+        );
         let theme = self.code_theme.clone();
-        move |runtime| load_diff(runtime, &project_id, &resource, scope, reviewed, &theme)
+        move |runtime| {
+            load_diff(
+                runtime,
+                &project_id,
+                &resource,
+                scope,
+                reviewed,
+                revs,
+                &theme,
+            )
+        }
     }
 
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
         self.reload_count = self.reload_count.saturating_add(1);
         let load_seq = self.reload_count;
         self.needs_reload = false;
+        self.needs_rehighlight = false;
+        self.syntax_task = None;
         self.code_theme = cx.theme().highlight_theme.clone();
         let (load, runtime) = (self.diff_loader(), self.state.read(cx).runtime.clone());
         let split_mode = self.split_mode && !self.shares_window;
@@ -211,12 +269,16 @@ impl DiffTabView {
         let generation = self.next_prepare_gen();
         self.prepare_task = None;
         self.diff_task = Some(cx.spawn(async move |this, cx| {
-            let (loaded, shared, prepared) = cx
+            let (loaded, prepared) = cx
                 .background_spawn(async move {
                     let loaded = load(&runtime);
-                    let (shared, prepared) =
-                        PreparedDiff::prepare_loaded(&loaded.0, split_mode, max_lines, &open_folds);
-                    (loaded, shared, prepared)
+                    let prepared = PreparedDiff::prepare_loaded_patch(
+                        &loaded.0,
+                        split_mode,
+                        max_lines,
+                        &open_folds,
+                    );
+                    (loaded, prepared)
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
@@ -224,9 +286,9 @@ impl DiffTabView {
                     return;
                 }
                 if view.prepare_gen == generation {
-                    view.show_diff_with_prepared(loaded, shared, prepared, cx);
+                    view.show_diff_with_prepared(loaded, prepared, cx);
                 } else {
-                    view.show_diff_with_prepared(loaded, shared, None, cx);
+                    view.show_diff_with_prepared(loaded, None, cx);
                     view.rebuild_prepared(cx);
                 }
                 cx.notify();
@@ -237,16 +299,16 @@ impl DiffTabView {
 
     pub(super) fn show_diff_with_prepared(
         &mut self,
-        (diff, syntax, is_saved): LoadedDiff,
-        shared: Option<Arc<FileDiff>>,
+        (patch, syntax, is_saved): LoadedDiff,
         prepared: Option<PreparedDiff>,
         cx: &mut Context<Self>,
     ) {
         self.diff_task = None;
-        let old = self.diff.take().and_then(Result::ok);
-        self.surface.follow_comment(old, diff.as_ref().ok());
-        self.diff = Some(diff);
-        self.shared_diff = shared;
+        self.syntax_task = None;
+        let old = self.patch.take().and_then(Result::ok);
+        let next = patch.as_ref().ok().map(|p| p.file_diff());
+        self.surface.follow_comment_patch(old, next);
+        self.patch = Some(patch);
         self.surface.syntax = syntax;
         self.shows_saved_edits = is_saved;
         let shows_git_changes = self.shows_git_changes() && !is_saved;

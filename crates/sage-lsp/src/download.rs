@@ -2,45 +2,65 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use sha2::{Digest, Sha256};
-
-use crate::catalog::{LspPaths, ServerId};
+use crate::catalog::ServerId;
+use crate::catalog_paths::{LspPaths, final_bin_name, platform_tag, version_key_for_sha256};
 use crate::download_archive::extract_binary;
 pub use crate::download_github::{
     GitHubReleaseApiMatch, parse_github_release_api_json, parse_sha256_for_asset,
     resolve_latest_github_release,
 };
-use crate::download_http::{DOWNLOAD_OVERALL_TIMEOUT, Pieces, dl_err, open_allowlisted_stream};
-pub use crate::download_http::{LspDownloadProgress, LspDownloadSpec, validate_download_url};
+use crate::download_http::{
+    DOWNLOAD_OVERALL_TIMEOUT, Pieces, dl_err, open_allowlisted_stream_with_policy,
+    validate_download_url_with_policy,
+};
+pub use crate::download_http::{
+    LspDownloadPolicy, LspDownloadProgress, LspDownloadSpec, validate_download_url,
+};
 use crate::error::{LspError, Result};
+pub use crate::install_cache::verify_sha256;
+use crate::install_cache::{
+    record_verified_install, resolve_verified_install, run_single_flight_install, sha256_file,
+};
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(120);
 const MAX_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
-pub fn verify_sha256(
-    path: &Path,
-    expected_bytes: Option<u64>,
-    expected_sha256: &str,
-) -> Result<()> {
-    let (actual_bytes, actual_sha) = sha256_file(path)?;
-    if let Some(expected) = expected_bytes
-        && actual_bytes != expected
-    {
-        return Err(LspError::SizeMismatch {
-            expected,
-            actual: actual_bytes,
-        });
+struct TempFileGuard {
+    path: PathBuf,
+    armed: bool,
+}
+
+impl TempFileGuard {
+    fn new(path: PathBuf) -> Self {
+        Self { path, armed: true }
     }
-    if !actual_sha.eq_ignore_ascii_case(expected_sha256) {
-        return Err(LspError::DigestMismatch {
-            expected: expected_sha256.to_owned(),
-            actual: actual_sha,
-        });
+
+    fn path(&self) -> &Path {
+        &self.path
     }
-    Ok(())
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+fn unique_temp_path(paths: &LspPaths, id: ServerId, suffix: &str) -> PathBuf {
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    paths
+        .temp_dir()
+        .join(format!("{}.{}.{seq}.{suffix}", id.id(), std::process::id()))
 }
 
 fn stage_progress(stage: &str, spec: &LspDownloadSpec, msg: Option<String>) -> LspDownloadProgress {
@@ -62,26 +82,85 @@ pub fn download_and_install(
     spec: &LspDownloadSpec,
     paths: &LspPaths,
     cancel: &Arc<AtomicBool>,
+    on_progress: impl FnMut(LspDownloadProgress),
+) -> Result<PathBuf> {
+    download_and_install_inner(
+        spec,
+        paths,
+        LspDownloadPolicy::production(),
+        cancel,
+        on_progress,
+    )
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn download_and_install_with_policy(
+    spec: &LspDownloadSpec,
+    paths: &LspPaths,
+    policy: LspDownloadPolicy,
+    cancel: &Arc<AtomicBool>,
+    on_progress: impl FnMut(LspDownloadProgress),
+) -> Result<PathBuf> {
+    download_and_install_inner(spec, paths, policy, cancel, on_progress)
+}
+
+fn download_and_install_inner(
+    spec: &LspDownloadSpec,
+    paths: &LspPaths,
+    policy: LspDownloadPolicy,
+    cancel: &Arc<AtomicBool>,
     mut on_progress: impl FnMut(LspDownloadProgress),
 ) -> Result<PathBuf> {
-    validate_download_url(&spec.url)?;
-    prepare_dirs(paths, spec.server_id)?;
-
-    let download_part = paths
-        .temp_dir()
-        .join(format!("{}.download.part", spec.server_id.id()));
-    let _ = fs::remove_file(&download_part);
-
-    let res = stream_allowlisted_download(spec, &download_part, cancel, &mut on_progress);
-    if let Err(err) = res {
-        let _ = fs::remove_file(&download_part);
-        return Err(err);
+    validate_download_url_with_policy(&spec.url, policy)?;
+    if let Some(cached) = resolve_verified_install(paths, spec) {
+        on_progress(LspDownloadProgress {
+            stage: "ready".to_owned(),
+            bytes_downloaded: 0,
+            total_bytes: Some(0),
+            message: None,
+        });
+        return Ok(cached);
     }
 
-    let install_res =
-        verify_and_install_archive(&download_part, spec, paths, cancel, &mut on_progress);
-    let _ = fs::remove_file(&download_part);
-    install_res
+    let spec_owned = spec.clone();
+    let paths_owned = paths.clone();
+    run_single_flight_install(
+        paths,
+        spec,
+        cancel,
+        &mut on_progress,
+        move |shared_cancel, emit| {
+            if let Some(cached) = resolve_verified_install(&paths_owned, &spec_owned) {
+                emit(LspDownloadProgress {
+                    stage: "ready".to_owned(),
+                    bytes_downloaded: 0,
+                    total_bytes: Some(0),
+                    message: None,
+                });
+                return Ok(cached);
+            }
+            prepare_dirs(&paths_owned, spec_owned.server_id)?;
+            let download_part = TempFileGuard::new(unique_temp_path(
+                &paths_owned,
+                spec_owned.server_id,
+                "download.part",
+            ));
+            stream_allowlisted_download(
+                &spec_owned,
+                download_part.path(),
+                policy,
+                &shared_cancel,
+                emit,
+            )?;
+            verify_and_install_archive_dyn(
+                download_part.path(),
+                &spec_owned,
+                &paths_owned,
+                &shared_cancel,
+                emit,
+            )
+        },
+    )
 }
 
 pub fn verify_and_install_archive(
@@ -90,6 +169,16 @@ pub fn verify_and_install_archive(
     paths: &LspPaths,
     cancel: &Arc<AtomicBool>,
     mut on_progress: impl FnMut(LspDownloadProgress),
+) -> Result<PathBuf> {
+    verify_and_install_archive_dyn(archive_path, spec, paths, cancel, &mut on_progress)
+}
+
+fn verify_and_install_archive_dyn(
+    archive_path: &Path,
+    spec: &LspDownloadSpec,
+    paths: &LspPaths,
+    cancel: &Arc<AtomicBool>,
+    on_progress: &mut dyn FnMut(LspDownloadProgress),
 ) -> Result<PathBuf> {
     if cancel.load(Ordering::Acquire) {
         return Err(LspError::DownloadCancelled);
@@ -102,11 +191,7 @@ pub fn verify_and_install_archive(
     ));
     verify_sha256(archive_path, spec.expected_bytes, &spec.expected_sha256)?;
 
-    let bin_part = paths
-        .temp_dir()
-        .join(format!("{}.bin.part", spec.server_id.id()));
-    let _ = fs::remove_file(&bin_part);
-
+    let mut bin_part = TempFileGuard::new(unique_temp_path(paths, spec.server_id, "bin.part"));
     on_progress(stage_progress(
         "extracting",
         spec,
@@ -114,7 +199,7 @@ pub fn verify_and_install_archive(
     ));
     extract_binary(
         archive_path,
-        &bin_part,
+        bin_part.path(),
         &spec.binary_name,
         spec.archive,
         cancel,
@@ -123,13 +208,19 @@ pub fn verify_and_install_archive(
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        let _ = fs::set_permissions(&bin_part, fs::Permissions::from_mode(0o755));
+        let _ = fs::set_permissions(bin_part.path(), fs::Permissions::from_mode(0o755));
     }
 
-    let final_path = paths
-        .server_dir(spec.server_id)
-        .join(final_bin_name(&spec.binary_name));
-    atomic_replace(&bin_part, &final_path)?;
+    let (bin_bytes, bin_sha) = sha256_file(bin_part.path())?;
+    let platform = platform_tag();
+    let version = version_key_for_sha256(&spec.expected_sha256);
+    let version_dir = paths.versioned_server_dir(spec.server_id, &platform, &version);
+    ensure_plain_directory(&version_dir)?;
+
+    let final_path = version_dir.join(final_bin_name(&spec.binary_name));
+    atomic_replace(bin_part.path(), &final_path)?;
+    bin_part.disarm();
+    record_verified_install(paths, spec, bin_bytes, bin_sha)?;
 
     on_progress(stage_progress("ready", spec, None));
     Ok(final_path)
@@ -138,10 +229,12 @@ pub fn verify_and_install_archive(
 fn stream_allowlisted_download(
     spec: &LspDownloadSpec,
     part_path: &Path,
+    policy: LspDownloadPolicy,
     cancel: &Arc<AtomicBool>,
-    on_progress: &mut impl FnMut(LspDownloadProgress),
+    on_progress: &mut dyn FnMut(LspDownloadProgress),
 ) -> Result<()> {
-    let (response, _) = open_allowlisted_stream(&spec.url, cancel, DOWNLOAD_OVERALL_TIMEOUT)?;
+    let (response, _) =
+        open_allowlisted_stream_with_policy(&spec.url, cancel, DOWNLOAD_OVERALL_TIMEOUT, policy)?;
     let status = response.status().as_u16();
     if status != 200 {
         return Err(dl_err(format!(
@@ -157,7 +250,7 @@ fn stream_allowlisted_download(
         .or(spec.expected_bytes);
 
     let body = response.into_body().into_reader();
-    save_download(body, spec, part_path, content_len, cancel, on_progress)
+    save_download_dyn(body, spec, part_path, content_len, cancel, on_progress)
 }
 
 pub fn save_download(
@@ -167,6 +260,17 @@ pub fn save_download(
     total_bytes: Option<u64>,
     cancel: &AtomicBool,
     on_progress: &mut impl FnMut(LspDownloadProgress),
+) -> Result<()> {
+    save_download_dyn(body, spec, part_path, total_bytes, cancel, on_progress)
+}
+
+fn save_download_dyn(
+    body: impl Read + Send + 'static,
+    spec: &LspDownloadSpec,
+    part_path: &Path,
+    total_bytes: Option<u64>,
+    cancel: &AtomicBool,
+    on_progress: &mut dyn FnMut(LspDownloadProgress),
 ) -> Result<()> {
     let started = Instant::now();
     let mut file = File::create(part_path)?;
@@ -222,44 +326,4 @@ fn atomic_replace(src: &Path, dst: &Path) -> Result<()> {
         return Err(LspError::Io(err));
     }
     Ok(())
-}
-
-fn sha256_file(path: &Path) -> Result<(u64, String)> {
-    let mut file = File::open(path)?;
-    let mut hasher = Sha256::new();
-    let mut buf = [0u8; 64 * 1024];
-    let mut total = 0u64;
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-        total = total.saturating_add(n as u64);
-    }
-    Ok((total, hex_lower(&hasher.finalize())))
-}
-
-fn hex_lower(bytes: &[u8]) -> String {
-    bytes
-        .iter()
-        .fold(String::with_capacity(bytes.len() * 2), |mut out, &b| {
-            let _ = std::fmt::Write::write_fmt(&mut out, format_args!("{b:02x}"));
-            out
-        })
-}
-
-fn final_bin_name(binary_name: &str) -> String {
-    #[cfg(windows)]
-    {
-        if binary_name.ends_with(".exe") {
-            binary_name.to_owned()
-        } else {
-            format!("{binary_name}.exe")
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        binary_name.to_owned()
-    }
 }

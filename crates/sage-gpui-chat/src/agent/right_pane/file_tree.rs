@@ -205,7 +205,8 @@ impl RightPaneFileTree {
         cx: &mut Context<AgentRightPane>,
     ) {
         self.flat_index.clear();
-        self.tree.load_roots(state, &[], pane_tree, cx);
+        self.tree
+            .load_roots_with_force(state, &[], true, pane_tree, cx);
         self.read_flat_index_again(state, cx);
         cx.notify();
     }

@@ -373,7 +373,7 @@ impl SubagentTurns<'_> {
                 base_item_idx,
                 active_find: None,
                 find_query: None,
-                shimmer_phase: 0.0,
+                shimmer_clock: None,
                 transcript_display,
                 turn_actions: super::turn_actions::TurnMessageActions::default(),
                 images: &no_images,

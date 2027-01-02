@@ -1,6 +1,8 @@
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use sage_acp_store::AcpChatPage;
+use sage_host_protocol::id::HostId;
 
 use crate::artifacts::{ChatArtifact, extract_older_turn_artifacts};
 use crate::state::{OverviewArtifactsState, WorkbenchState};
@@ -10,11 +12,13 @@ pub(super) const MAX_OLDER_ARTIFACTS: usize = 256;
 impl OverviewArtifactsState {
     pub(super) fn add_older(
         &mut self,
-        (project_id, chat_id): (String, String),
-        mut incoming: Vec<ChatArtifact>,
+        (host_id, project_id, chat_id): (HostId, String, String),
+        incoming: Vec<ChatArtifact>,
         are_newer: bool,
     ) {
-        let (_, _, listed) = (self.older).get_or_insert_with(|| (project_id, chat_id, Vec::new()));
+        let mut incoming: Vec<Arc<ChatArtifact>> = incoming.into_iter().map(Arc::new).collect();
+        let (_, _, _, listed) =
+            (self.older).get_or_insert_with(|| (host_id, project_id, chat_id, Vec::new()));
         if are_newer {
             std::mem::swap(listed, &mut incoming);
         }
@@ -25,6 +29,24 @@ impl OverviewArtifactsState {
                 .filter(|art| seen.insert(art.id.clone())),
         );
         listed.truncate(MAX_OLDER_ARTIFACTS);
+        self.older_revision = self.older_revision.wrapping_add(1);
+    }
+
+    pub(super) fn should_continue_local_scan(
+        &self,
+        host_id: HostId,
+        prepend_gap: bool,
+        overview_open: bool,
+    ) -> bool {
+        let reached_cap = self
+            .older
+            .as_ref()
+            .is_some_and(|(_, _, _, items)| items.len() >= MAX_OLDER_ARTIFACTS);
+        host_id.is_local()
+            && !prepend_gap
+            && overview_open
+            && !reached_cap
+            && self.next_older_cursor.is_some()
     }
 }
 
@@ -34,8 +56,11 @@ impl WorkbenchState {
         chat_id: &str,
         next: &AcpChatPage,
     ) {
+        let host_id = self.active_host_id();
         let older = &self.overview_artifacts;
-        let Some(chat) = (older.older_loaded_chat.clone()).filter(|(_, id)| id == chat_id) else {
+        let Some(chat) =
+            (older.older_loaded_chat.clone()).filter(|(h, _, id)| *h == host_id && id == chat_id)
+        else {
             return;
         };
         let Some(shown) = self.chat_pages.get(chat_id).map(|loaded| &loaded.page) else {

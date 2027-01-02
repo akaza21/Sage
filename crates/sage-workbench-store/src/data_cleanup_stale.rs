@@ -17,7 +17,7 @@ pub fn stale_scope(cutoff: i64, now: i64) -> AppResult<CleanupScope> {
 pub fn stale_chat_count(database: &Database, scope: CleanupScope) -> AppResult<u64> {
     let condition = scope_condition(scope);
     database
-        .connection()
+        .read_connection()
         .value::<i64>(
             &format!("SELECT COUNT(*) FROM chats c WHERE {condition}"),
             [],
@@ -27,7 +27,7 @@ pub fn stale_chat_count(database: &Database, scope: CleanupScope) -> AppResult<u
 
 pub fn stale_projects(database: &Database, scope: CleanupScope) -> AppResult<Vec<String>> {
     let condition = scope_condition(scope);
-    let connection = database.connection();
+    let connection = database.read_connection();
     connection.values(
         &format!(
             "SELECT DISTINCT c.project_id FROM chats c WHERE {condition}

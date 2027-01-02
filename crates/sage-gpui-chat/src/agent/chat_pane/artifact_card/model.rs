@@ -11,7 +11,7 @@ use super::super::tool_families::canonical_artifact_mutation_tool;
 use super::preview::{
     ArtifactCardPreview, extract_artifact_preview, extract_artifact_preview_with_truncation,
 };
-use crate::agent::artifact_surface::{ChatArtifact, hash_artifact_text};
+use crate::agent::artifact_surface::{ChatArtifact, hash_artifact_sha256_hex, hash_artifact_text};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArtifactCardStatus {
@@ -41,9 +41,20 @@ impl ArtifactCardMeta {
     pub fn from_chat_artifact(art: &ChatArtifact) -> Self {
         let kind = normalize_artifact_kind(art.kind);
         let language = (!art.lang.trim().is_empty()).then(|| art.lang.clone());
-        let html_content_hash = (kind == "HTML").then(|| hash_artifact_text(&art.markdown));
-        let preview =
-            extract_artifact_preview(kind, language.as_deref(), &art.markdown).map(Arc::new);
+        let has_body = !art.is_metadata_only();
+        let html_content_hash = if kind == "HTML" {
+            if has_body {
+                Some(hash_artifact_text(&art.markdown))
+            } else {
+                art.content_sha256().and_then(hash_artifact_sha256_hex)
+            }
+        } else {
+            None
+        };
+        let preview = has_body
+            .then(|| extract_artifact_preview(kind, language.as_deref(), &art.markdown))
+            .flatten()
+            .map(Arc::new);
         Self {
             id: art.id.clone(),
             title: art.title.clone(),

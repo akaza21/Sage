@@ -21,6 +21,10 @@ pub const MAX_ANNOTATIONS_PER_ARTIFACT: usize = 64;
 pub const MAX_ANNOTATION_QUOTE_BYTES: usize = 1024;
 pub const MAX_ANNOTATION_ANCHOR_BYTES: usize = 256;
 pub const MAX_ANNOTATION_COMMENT_BYTES: usize = 2048;
+/// Overview renders at most five artifact rows while keeping exact chat totals (#1386).
+pub const OVERVIEW_MAX_ARTIFACT_ROWS: usize = 5;
+/// Bounded body prefix scanned by chat-scoped artifact search without shipping full bodies (#1386).
+pub const ARTIFACT_SEARCH_PREFIX_BYTES: usize = 2 * 1024;
 
 fn default_anchor_kind() -> String {
     "text".to_owned()
@@ -257,4 +261,118 @@ pub fn format_anchor_badge(anchor: &str) -> String {
         Some(StructuredArtifactAnchor::Node { node_id }) => format!("Node: {node_id}"),
         None => anchor.trim().to_owned(),
     }
+}
+
+impl ArtifactSummary {
+    /// Total unresolved + resolved annotations reported by the summary without fetching bodies.
+    pub const fn total_annotation_count(&self) -> usize {
+        self.unresolved_annotation_count
+            .saturating_add(self.resolved_annotation_count)
+    }
+
+    /// Cheap dirty-detection tuple used by targeted detail cache invalidation (`#1386`).
+    pub const fn version_fingerprint(&self) -> (i64, i64, usize, usize) {
+        (
+            self.version,
+            self.updated_at,
+            self.unresolved_annotation_count,
+            self.resolved_annotation_count,
+        )
+    }
+}
+
+const FNV1A_64_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV1A_64_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash = FNV1A_64_OFFSET;
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(FNV1A_64_PRIME);
+    }
+    hash
+}
+
+/// Deterministic 64-bit fingerprint over raw artifact content bytes (stable across processes/hosts).
+pub fn content_fingerprint_64(content: &str) -> u64 {
+    fnv1a_64(content.as_bytes())
+}
+
+/// Deterministic 64-bit fingerprint over `content.trim()` for zero-body diagram/HTML deduplication (`#1386`).
+pub fn normalize_diagram_hash(content: &str) -> u64 {
+    fnv1a_64(content.trim().as_bytes())
+}
+
+/// Additive metadata-only catalog entry carrying optional content digest/size without a body (`#1386`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactCatalogEntry {
+    #[serde(flatten)]
+    pub summary: ArtifactSummary,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normalized_diagram_hash: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_bytes: Option<u64>,
+}
+
+/// Bounded Overview projection derived strictly from summaries (`#1386`, 0 body reads).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactOverviewSummary {
+    pub total_count: usize,
+    pub unresolved_annotation_total: usize,
+    pub resolved_annotation_total: usize,
+    pub top_rows: Vec<ArtifactSummary>,
+    pub has_more: bool,
+}
+
+impl ArtifactOverviewSummary {
+    pub fn from_summaries(summaries: &[ArtifactSummary], max_rows: usize) -> Self {
+        let cap = max_rows.min(MAX_ARTIFACTS_PER_CHAT);
+        let total_count = summaries.len();
+        let mut unresolved_annotation_total = 0usize;
+        let mut resolved_annotation_total = 0usize;
+        for summary in summaries {
+            unresolved_annotation_total =
+                unresolved_annotation_total.saturating_add(summary.unresolved_annotation_count);
+            resolved_annotation_total =
+                resolved_annotation_total.saturating_add(summary.resolved_annotation_count);
+        }
+        let top_rows = summaries.iter().take(cap).cloned().collect();
+        Self {
+            total_count,
+            unresolved_annotation_total,
+            resolved_annotation_total,
+            top_rows,
+            has_more: total_count > cap,
+        }
+    }
+}
+
+/// Deduplicated payload metadata persisted for artifact version storage (`#1389`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactPayloadMeta {
+    pub sha256: String,
+    pub byte_len: u64,
+    pub deduplicated: bool,
+}
+
+/// Result of verifying or updating a disk mirror file for an artifact (`#1389`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MirrorWriteOutcome {
+    pub path: String,
+    pub wrote: bool,
+}
+
+/// Selector for on-demand single-artifact / single-version hydration (`#1386`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactVersionQuery {
+    pub artifact_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<i64>,
 }

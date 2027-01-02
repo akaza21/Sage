@@ -13,6 +13,10 @@ pub use crate::agent_shared::artifact_catalog::merge_chat_artifacts;
 use crate::agent_shared::artifact_catalog::{
     kind_and_lang, push_edited_file_artifacts, record_to_chat_artifact,
 };
+pub use crate::agent_shared::artifact_catalog_cache::{
+    ArtifactCatalogKey, LoadedDbSummaries, OlderArtifactScanArgs, SharedArtifactCatalog,
+    load_db_artifact_summaries, scan_older_page_artifacts_streaming,
+};
 pub use crate::agent_shared::artifact_drag::ArtifactDragPayload;
 pub use crate::agent_shared::artifact_drag::new_artifact_drag_ghost;
 use crate::agent_shared::artifact_model::ArtifactOrigin;

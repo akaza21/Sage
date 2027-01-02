@@ -7,7 +7,7 @@ use sage_core::text::clip_utf8;
 
 use crate::shell::chat_search_text::lines_without_diagrams;
 use crate::shell::clean_search_snippet_markdown;
-use sage_gpui_core::state::{ThreadRow, ThreadSummary, WorkbenchState};
+use sage_gpui_core::state::{ThreadKey, ThreadRow, ThreadSummary, WorkbenchState};
 
 const MAX_LINE_BYTES: usize = 512;
 
@@ -42,10 +42,37 @@ pub(in crate::surface) fn refresh_details(
     let mut changed = false;
     for row in shown {
         let id = &row.thread.thread_id;
-        if let Some(summary) = state.thread_summary(id)
+        if let Some(summary) = state.thread_summary_on_host(row.host_id, id)
             && (details.get(id)).is_none_or(|known| !Arc::ptr_eq(&known.summary, summary))
         {
             details.insert(id.clone(), Rc::new(ThreadDetails::new(summary.clone())));
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Host-qualified details projection (`#1395`, `#1397`): only reads summaries that are already
+/// cached for active/expanded rows and never triggers any outcome body fetch on its own.
+pub(super) fn refresh_details_by_key(
+    details: &mut HashMap<ThreadKey, Rc<ThreadDetails>>,
+    shown: &[Arc<ThreadRow>],
+    keep: impl Fn(&ThreadKey) -> bool,
+    state: &WorkbenchState,
+) -> bool {
+    details.retain(|key, _| {
+        keep(key)
+            || shown
+                .iter()
+                .any(|row| row.host_id == key.host_id && row.thread.thread_id == key.thread_id)
+    });
+    let mut changed = false;
+    for row in shown {
+        let key = row.key();
+        if let Some(summary) = state.thread_summary_on_host(row.host_id, &row.thread.thread_id)
+            && (details.get(&key)).is_none_or(|known| !Arc::ptr_eq(&known.summary, summary))
+        {
+            details.insert(key, Rc::new(ThreadDetails::new(summary.clone())));
             changed = true;
         }
     }

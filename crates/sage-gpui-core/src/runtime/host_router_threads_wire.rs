@@ -55,7 +55,23 @@ pub(super) fn decode_thread_members(
     }
 }
 
-fn from_wire_member(m: WireThreadMember) -> ThreadMember {
+pub(in crate::runtime) fn from_wire_listed_thread(
+    t: sage_host_protocol::rpc::WireListedThread,
+) -> ListedThread {
+    ListedThread {
+        project_id: t.project_id,
+        project_name: t.project_name,
+        thread_id: t.thread_id,
+        title: t.title,
+        updated_at: t.updated_at,
+        pinned: t.pinned,
+        binding_id: t.binding_id,
+        created_at: t.created_at,
+        parent_chat_id: t.parent_chat_id,
+    }
+}
+
+pub(in crate::runtime) fn from_wire_member(m: WireThreadMember) -> ThreadMember {
     let clean = m.title.replace('\0', "");
     let title = SafeText::new("title", sage_core::text::clip_utf8(&clean, 8192).to_owned())
         .unwrap_or_else(|_| SafeText::new("title", String::new()).expect("empty title"));

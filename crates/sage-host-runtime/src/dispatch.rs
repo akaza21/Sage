@@ -1,32 +1,20 @@
 //! Typed `HostRequest` -> `HostResponse` dispatch entrypoint.
 
-use std::sync::{Arc, PoisonError};
+use std::collections::HashSet;
+use std::sync::Arc;
 
-use sage_acp_protocol::contract::SageProjectId;
-use sage_host_protocol::rpc::{
-    HostRequest, HostResponse, HostRpcError, HostStatusResponse, WireThreadMember, WireTurnStatus,
-};
+use sage_core::perf_trace::TraceStage;
+use sage_host_protocol::rpc::{HostRequest, HostResponse, HostRpcError};
 use sage_repo_state::RefreshReason;
 
+use crate::dispatch_trace::RpcStageTimer;
+use crate::dispatch_workspace::SearchCancelOnDrop;
 use crate::git_wire::{CloneAbortGuard, handle_git_op};
 use crate::git_wire_repository::invalid;
 use crate::list_dir::expand_remote_path;
 use crate::local_engine::{LocalHostEngine, map_app_error};
 
 impl LocalHostEngine {
-    fn parent_of_subthread(
-        &self,
-        project_id: &str,
-        subthread_id: &str,
-    ) -> Result<String, HostRpcError> {
-        sage_workbench_store::get_delegated_subthread(self.database(), project_id, subthread_id)
-            .map_err(invalid)?
-            .map(|subthread| subthread.parent_chat_id)
-            .ok_or_else(|| HostRpcError::NotFound {
-                message: "delegated subthread not found".into(),
-            })
-    }
-
     pub async fn dispatch(
         self: &Arc<Self>,
         client_id: &str,
@@ -41,16 +29,20 @@ impl LocalHostEngine {
                 self.read_changes(client_id, *read, since).await
             }
             HostRequest::Bootstrap => {
+                let timer = RpcStageTimer::start(TraceStage::SqliteRead);
                 let snap = self.bootstrap().map_err(map_app_error)?;
+                timer.finish(0);
                 Ok(HostResponse::Bootstrap(Box::new(snap)))
             }
             HostRequest::ResyncSnapshot {
                 active_project_id,
                 visible_chat_ids,
             } => {
+                let timer = RpcStageTimer::start(TraceStage::SqliteRead);
                 let snap = self
                     .build_resync_snapshot(active_project_id, visible_chat_ids)
                     .await?;
+                timer.finish(0);
                 Ok(HostResponse::ResyncSnapshot(Box::new(snap)))
             }
             HostRequest::LoadChatPage {
@@ -58,47 +50,41 @@ impl LocalHostEngine {
                 chat_id,
                 cursor,
             } => {
+                let read_timer = RpcStageTimer::start(TraceStage::SqliteRead);
                 let page = self
                     .load_chat_page_with_cursor(&project_id, &chat_id, cursor)
                     .map_err(map_app_error)?;
-                Ok(HostResponse::ChatPage(self.chat_page_on_wire(&page)?))
+                read_timer.finish(0);
+                let proj_timer = RpcStageTimer::start(TraceStage::Projection);
+                let wire = self.chat_page_on_wire(&page)?;
+                proj_timer.finish(0);
+                Ok(HostResponse::ChatPage(wire))
             }
             HostRequest::LoadThreadMembers {
                 project_id,
                 thread_ids,
             } => {
-                let pid = SageProjectId::parse(project_id).map_err(invalid)?;
-                let ids: Vec<&str> = thread_ids.iter().take(128).map(String::as_str).collect();
-                if ids.is_empty() {
-                    return Ok(HostResponse::ThreadMembers(Vec::new()));
-                }
-                let members = sage_acp_store::load_thread_members(self.database(), &pid, &ids)
-                    .map_err(invalid)?;
-                let wire = members
-                    .into_iter()
-                    .map(|m| WireThreadMember {
-                        project_id: m.status.project_id,
-                        chat_id: m.status.chat_id,
-                        title: m.status.title.as_str().to_owned(),
-                        thread_id: m.thread_id,
-                        parent_chat_id: m.parent_chat_id,
-                        subagent: m.subagent,
-                        created_at: m.created_at,
-                        lifecycle: m.lifecycle,
-                        wait_reason: m.wait_reason,
-                        latest_turn: m.status.latest_turn.map(|t| WireTurnStatus {
-                            state: t.state,
-                            updated_at: t.updated_at,
-                            created_at: t.created_at,
-                            terminal_at: t.terminal_at,
-                            sign_in: t.sign_in,
-                            background: t.background,
-                            interrupted_on_close: t.interrupted_on_close,
-                            terminal_reason: t.terminal_reason,
-                        }),
-                    })
-                    .collect();
-                Ok(HostResponse::ThreadMembers(wire))
+                let timer = RpcStageTimer::start(TraceStage::SqliteRead);
+                let resp = self.handle_load_thread_members(project_id, thread_ids);
+                timer.finish(0);
+                resp
+            }
+            HostRequest::ListThreads {
+                only,
+                cursor,
+                limit,
+                archived,
+            } => {
+                let timer = RpcStageTimer::start(TraceStage::SqliteRead);
+                let resp = self.handle_list_threads(only, cursor, limit, archived);
+                timer.finish(0);
+                resp
+            }
+            HostRequest::LoadThreadMembersBatch { projects } => {
+                let timer = RpcStageTimer::start(TraceStage::SqliteRead);
+                let resp = self.handle_load_thread_members_batch(projects);
+                timer.finish(0);
+                resp
             }
             HostRequest::SetMaxAccessMode { max_access_mode } => {
                 self.limit_access_of(client_id, max_access_mode);
@@ -205,11 +191,28 @@ impl LocalHostEngine {
             | HostRequest::ResolvePermission { .. }
             | HostRequest::ResolveBrowserPermission { .. }
             | HostRequest::BrowserMcpReply { .. }
-            | HostRequest::BrowserTabSync { .. }) => self.handle_acp_wire(client_id, req).await,
+            | HostRequest::BrowserTabSync { .. }) => {
+                if let HostRequest::SendPrompt {
+                    staged_attachment_ids,
+                    ..
+                }
+                | HostRequest::SteerTurn {
+                    staged_attachment_ids,
+                    ..
+                } = &req
+                {
+                    self.verify_staged_attachment_owner(client_id, staged_attachment_ids)?;
+                }
+                self.handle_acp_wire(client_id, req).await
+            }
             HostRequest::SetShownChats { chat_ids } => {
                 self.inner
                     .remote_browser
                     .note_client_activity(client_id, None);
+                let shown_set: HashSet<String> = chat_ids.iter().cloned().collect();
+                self.inner
+                    .kept_reads
+                    .retain_shown_chats(client_id, &shown_set);
                 self.set_client_shown_chats(client_id, chat_ids);
                 Ok(HostResponse::Ack)
             }
@@ -266,6 +269,7 @@ impl LocalHostEngine {
                 Ok(HostResponse::Harnesses(self.harness_definitions()))
             }
             HostRequest::ListModels { harness_id } => {
+                self.set_preferred_harness_id(Some(harness_id.clone()));
                 Ok(HostResponse::Models(self.models_for_harness(&harness_id)))
             }
             HostRequest::SlashCatalog {
@@ -290,14 +294,19 @@ impl LocalHostEngine {
                 Ok(HostResponse::Ack)
             }
             HostRequest::WorkspaceOp(op) => {
-                let engine = Arc::clone(self);
+                let mut cancel_guard = SearchCancelOnDrop::for_request(&op);
+                let search_control = cancel_guard.control();
+                let (engine, client_id) = (Arc::clone(self), client_id.to_owned());
                 let resp = self
                     .tokio_handle()
-                    .spawn_blocking(move || engine.handle_workspace_op(op))
+                    .spawn_blocking(move || {
+                        engine.handle_workspace_op(&client_id, op, search_control)
+                    })
                     .await
                     .map_err(|e| HostRpcError::InvalidRequest {
                         message: format!("workspace task failed: {e}"),
                     })??;
+                cancel_guard.disarm();
                 Ok(HostResponse::WorkspaceOp(resp))
             }
             HostRequest::GitOp(op) => {
@@ -327,9 +336,7 @@ impl LocalHostEngine {
                     })??;
                 Ok(HostResponse::SessionOp(resp))
             }
-            HostRequest::ListDevPorts => Ok(HostResponse::DevPorts(
-                crate::port_probe::list_dev_ports().await,
-            )),
+            HostRequest::ListDevPorts => Ok(HostResponse::DevPorts(self.list_dev_ports().await)),
             HostRequest::OpenTunnel { .. } | HostRequest::CloseTunnel { .. } => {
                 Err(HostRpcError::Unsupported {
                     message: "tunnel operations are handled by the transport daemon".into(),
@@ -341,69 +348,18 @@ impl LocalHostEngine {
                 total_chunks,
                 media_type,
                 data,
-            } => {
-                let root = self
-                    .database()
-                    .image_artifact_root()
-                    .map_err(map_app_error)?;
-                let complete = self
-                    .inner
-                    .staged_uploads
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .stage_chunk(
-                        root,
-                        upload_id.clone(),
-                        chunk_index,
-                        total_chunks,
-                        &media_type,
-                        data,
-                    )?;
-                Ok(HostResponse::AttachmentStaged {
-                    upload_id,
-                    complete,
-                })
-            }
+            } => self.handle_stage_prompt_attachment(
+                client_id,
+                upload_id,
+                chunk_index,
+                total_chunks,
+                media_type,
+                data,
+            ),
             HostRequest::HostStatus => Ok(HostResponse::HostStatus(self.status_snapshot(0))),
             HostRequest::GracefulStop { .. } => Err(HostRpcError::Unsupported {
                 message: "GracefulStop is handled by the daemon supervisor".into(),
             }),
         }
-    }
-
-    pub fn status_snapshot(&self, connected_clients: u32) -> HostStatusResponse {
-        HostStatusResponse {
-            host_id: self.host_instance_id(),
-            host_name: self.host_name(),
-            os: current_os_kind(),
-            arch: current_arch(),
-            host_version: env!("CARGO_PKG_VERSION").to_owned(),
-            daemon_pid: std::process::id(),
-            server_kind: self.server_kind(),
-            connected_clients,
-            active_turns: self.active_turn_count(),
-            active_ptys: self.active_pty_count(),
-            uptime_secs: self.uptime_secs(),
-            idle_exit_secs: self.idle_exit_secs(),
-            memory_bytes: sage_resource_monitor::sum_rss_bytes_for_pids(&[std::process::id()]),
-        }
-    }
-}
-
-pub fn current_os_kind() -> sage_host_protocol::id::RemoteOsKind {
-    if cfg!(target_os = "windows") {
-        sage_host_protocol::id::RemoteOsKind::Windows
-    } else if cfg!(target_os = "macos") {
-        sage_host_protocol::id::RemoteOsKind::MacOs
-    } else {
-        sage_host_protocol::id::RemoteOsKind::Linux
-    }
-}
-
-pub fn current_arch() -> sage_host_protocol::id::RemoteArch {
-    if cfg!(target_arch = "aarch64") {
-        sage_host_protocol::id::RemoteArch::Aarch64
-    } else {
-        sage_host_protocol::id::RemoteArch::X86_64
     }
 }

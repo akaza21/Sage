@@ -141,6 +141,18 @@ impl BackendRuntime {
         chat_id: &str,
         cursor: Option<TurnPageCursor>,
     ) -> AppResult<AcpChatPage> {
+        self.load_chat_page_with_cursor_on_host_traced(host_id, project_id, chat_id, cursor, None)
+            .await
+    }
+
+    pub async fn load_chat_page_with_cursor_on_host_traced(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+        chat_id: &str,
+        cursor: Option<TurnPageCursor>,
+        action_id: Option<sage_core::perf_trace::ActionId>,
+    ) -> AppResult<AcpChatPage> {
         match host_id {
             HostId::Local => self
                 .inner
@@ -148,13 +160,14 @@ impl BackendRuntime {
                 .load_chat_page_with_cursor(project_id, chat_id, cursor),
             HostId::Remote(_) => decode_chat_page(
                 self,
-                self.call_host(
+                self.call_host_with_action(
                     host_id,
                     HostRequest::LoadChatPage {
                         project_id: project_id.to_owned(),
                         chat_id: chat_id.to_owned(),
                         cursor,
                     },
+                    action_id,
                 )
                 .await?,
             ),

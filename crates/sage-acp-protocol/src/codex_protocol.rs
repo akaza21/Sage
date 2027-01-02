@@ -99,6 +99,55 @@ pub enum ChildTextRole {
     Assistant,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SnapshotEnvelopeRef<'a> {
+    child_thread_id: &'a str,
+    parent_thread_id: &'a str,
+    turns: &'a [ChildTurn],
+    retention_limited: bool,
+}
+
+#[derive(Serialize)]
+struct TurnFramingRef<'a> {
+    id: &'a str,
+    status: &'a str,
+    items: &'a [ChildItem],
+}
+
+/// Exact JSON-encoded byte length of `snapshot` without allocating a serialized buffer.
+pub fn encoded_snapshot_bytes(snapshot: &ChildTranscriptSnapshot) -> serde_json::Result<usize> {
+    sage_core::encoded_len::encoded_len(snapshot)
+}
+
+/// Exact JSON-encoded byte length of a single `ChildItem`.
+pub fn encoded_item_bytes(item: &ChildItem) -> serde_json::Result<usize> {
+    sage_core::encoded_len::encoded_len(item)
+}
+
+/// Exact JSON-encoded byte length of an empty `ChildTurn` shell (`{"id":...,"status":...,"items":[]}`).
+pub fn encoded_turn_framing_bytes(turn_id: &str, status: &str) -> serde_json::Result<usize> {
+    sage_core::encoded_len::encoded_len(&TurnFramingRef {
+        id: turn_id,
+        status,
+        items: &[],
+    })
+}
+
+/// Exact JSON-encoded byte length of an empty `ChildTranscriptSnapshot` shell (`turns: []`).
+pub fn encoded_envelope_bytes(
+    child_thread_id: &str,
+    parent_thread_id: &str,
+    retention_limited: bool,
+) -> serde_json::Result<usize> {
+    sage_core::encoded_len::encoded_len(&SnapshotEnvelopeRef {
+        child_thread_id,
+        parent_thread_id,
+        turns: &[],
+        retention_limited,
+    })
+}
+
 impl ChildTranscriptSnapshot {
     pub fn within_bounds(&self) -> bool {
         self.turns.len() <= MAX_TURNS
@@ -108,6 +157,6 @@ impl ChildTranscriptSnapshot {
                 .map(|turn| turn.items.len())
                 .sum::<usize>()
                 <= MAX_ITEMS
-            && serde_json::to_vec(self).is_ok_and(|bytes| bytes.len() <= MAX_SNAPSHOT_BYTES)
+            && encoded_snapshot_bytes(self).is_ok_and(|bytes| bytes <= MAX_SNAPSHOT_BYTES)
     }
 }

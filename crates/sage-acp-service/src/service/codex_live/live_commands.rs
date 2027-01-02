@@ -102,6 +102,7 @@ impl Lane<'_> {
             }
             Err(error) => return Err(map_slot_error(error)),
         };
+        let _ = self.stop_owner_background_terminals(&owner);
         let outcome = match host.close(intent.clone()) {
             Ok(outcome) => outcome,
             Err(error) => {

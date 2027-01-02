@@ -2,12 +2,23 @@ mod classify;
 mod groups;
 mod history;
 mod load;
+mod platform_mem;
+pub mod process_health;
 mod sampler;
+mod self_memory;
 mod types;
 
 pub use groups::normalize_cpu_percent;
 pub use load::{ComputerLoad, LoadMeter, LoadReading, SteadyLoad};
+pub use process_health::{
+    DEFAULT_MAX_SOAK_GROWTH_PERCENT, GpuMemoryStatus, OwnerMemoryStat, OwnerRetentionClass,
+    ProcessHealthSample, ProcessHealthSampler, SoakGrowthAssessment, evaluate_soak_growth,
+    sample_current_process_health,
+};
 pub use sampler::ResourceMonitor;
+pub use self_memory::{
+    DEFAULT_SELF_MEMORY_TTL, MemorySample, SelfMemorySampler, UNAVAILABLE_RETRY_TTL,
+};
 pub use types::{
     IoSemantics, ProcessCategory, ResourceAggregate, ResourceHistoryBucket,
     ResourceHistoryResponse, ResourceProcessSample, ResourceSnapshot, ResourceTopProcess,

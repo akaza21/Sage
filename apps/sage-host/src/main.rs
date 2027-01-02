@@ -170,6 +170,7 @@ fn main() {
             .with_writer(std::io::stderr)
             .try_init();
     }
+    let _ = sage_core::perf_trace::init_from_env();
     sage_browser::run_stdio_helper_if_requested();
     sage_acp_service::run_agents_mcp_bridge_if_requested();
     sage_acp_service::run_artifacts_mcp_bridge_if_requested();
@@ -356,5 +357,9 @@ fn main() {
             Command::Version | Command::Help => unreachable!("handled before runtime init"),
         }
     });
+    if sage_core::perf_trace::is_enabled() {
+        let _ = sage_core::perf_trace::flush_global_report();
+    }
+    rt.shutdown_timeout(std::time::Duration::from_millis(500));
     std::process::exit(exit_code);
 }

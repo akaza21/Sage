@@ -351,3 +351,159 @@ fn revalidate_refreshes_when_a_child_repo_commits_or_switches_branch() {
         Some("feat/child")
     );
 }
+
+#[test]
+fn watch_git_gen_short_circuits_and_invalidates_with_staged_enrichment() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let root = repo("repo-state-watch-gen");
+    refresh_index_for_good(&root);
+    let (svc, events) = service(&runtime, &root);
+
+    svc.watch_project(Some("watch-gen"));
+    test_wait::until("complete watch generation ready", || {
+        svc.git_watch_generation("watch-gen").is_some()
+    });
+    let initial_wgen = svc.git_watch_generation("watch-gen").unwrap();
+
+    // Seed initial snapshot while watched; verify watch_git_gen captured.
+    let first = runtime
+        .block_on(svc.refresh_and_wait("watch-gen", RefreshReason::ProjectActivated))
+        .unwrap();
+    assert_eq!(first.watch_git_gen(), Some(initial_wgen));
+
+    // 10 simultaneous non-forced refreshes on unchanged watch_git_gen + stamps
+    // short-circuit with 0 `git status` spawns.
+    let counts = GitCommandCounts::observe(&root);
+    let reasons = [
+        RefreshReason::ProjectActivated,
+        RefreshReason::Focus,
+        RefreshReason::TurnSettled,
+    ];
+    let waits: Vec<_> = (0..10)
+        .map(|i| {
+            let svc = svc.clone();
+            let reason = reasons[i % reasons.len()];
+            runtime.spawn(async move { svc.refresh_and_wait("watch-gen", reason).await })
+        })
+        .collect();
+    for wait in waits {
+        let snap = runtime.block_on(wait).unwrap().unwrap();
+        assert_eq!(snap.generation, first.generation);
+    }
+    assert_eq!(
+        counts.count("status"),
+        0,
+        "unchanged watch_git_gen must short-circuit without spawning git status"
+    );
+
+    // Explicit UserRefresh still executes real Git even when watch_git_gen is unchanged.
+    let manual = runtime
+        .block_on(svc.refresh_and_wait("watch-gen", RefreshReason::UserRefresh))
+        .unwrap();
+    assert_eq!(counts.count("status"), 1);
+    assert!(manual.generation > first.generation);
+
+    // Working-tree edit advances watch_git_gen, triggers a refresh, and converges
+    // with deferred numstat populated on cold cache.
+    sage_git::evict_status_cache_under_pressure();
+    events.lock().unwrap().clear();
+    std::fs::write(root.join("readme.txt"), "initial\nupdated line\n").unwrap();
+    test_wait::until("working-tree edit updates snapshot with numstat", || {
+        svc.git_watch_generation("watch-gen")
+            .is_some_and(|g| g > initial_wgen)
+            && svc.snapshot("watch-gen").is_some_and(|s| {
+                s.generation > manual.generation
+                    && s.status.roots[0]
+                        .changes
+                        .first()
+                        .is_some_and(|c| c.additions.is_some())
+            })
+    });
+    let after_edit = svc.snapshot("watch-gen").unwrap();
+    assert_eq!(after_edit.status.roots[0].changes.len(), 1);
+    assert!(!after_edit.status.roots[0].recent_commits.is_empty());
+
+    // External branch switch invalidates immediately on Focus even before notify settles.
+    git(&root, &["switch", "-q", "-c", "feat/watch-gen"]);
+    let switched = runtime
+        .block_on(svc.refresh_and_wait("watch-gen", RefreshReason::Focus))
+        .unwrap();
+    assert_eq!(
+        switched.status.roots[0].branch.as_deref(),
+        Some("feat/watch-gen")
+    );
+    svc.watch_project(None);
+}
+
+#[test]
+fn watch_patches_path_index_incrementally_and_preserves_untouched_dirs() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let root = repo("repo-state-watch-patch");
+    std::fs::create_dir_all(root.join("keep")).unwrap();
+    std::fs::create_dir_all(root.join("work")).unwrap();
+    std::fs::write(root.join("keep/steady.txt"), "keep\n").unwrap();
+    std::fs::write(root.join("work/old.txt"), "old\n").unwrap();
+
+    let (svc, _) = service(&runtime, &root);
+    let pid = "watch-patch";
+    svc.watch_project(Some(pid));
+    test_wait::until("complete watch generation ready", || {
+        svc.explorer_dir_generation(pid).is_some()
+    });
+
+    let inputs = sage_workspace::path_index::IndexInputs {
+        project_id: pid.to_owned(),
+        roots: vec![("root".into(), root.clone())],
+        use_ignore_files: true,
+        global_excludes: None,
+        files_exclude: Vec::new(),
+    };
+    let query = |text: &str| {
+        let q = sage_workspace::path_index::query::QuickOpenQuery {
+            text,
+            limit: 64,
+            generation: None,
+            session: 0,
+            recent: &[],
+            browse: false,
+        };
+        let ticket = sage_workspace::path_index::ticket();
+        let sage_workspace::path_index::query::Outcome::Ready {
+            results, readied, ..
+        } = sage_workspace::path_index::query::run(&inputs, &q, ticket)
+        else {
+            panic!("expected ready path index query");
+        };
+        let paths: Vec<String> = results.into_iter().map(|r| r.relative_path).collect();
+        (paths, readied.built)
+    };
+
+    let (initial, built_initial) = query("txt");
+    assert!(built_initial);
+    assert!(initial.iter().any(|p| p == "keep/steady.txt"));
+    assert!(initial.iter().any(|p| p == "work/old.txt"));
+
+    // Rename inside `work/`: watcher must patch PathIndex in place without forcing a full rebuild.
+    std::fs::rename(root.join("work/old.txt"), root.join("work/renamed.txt")).unwrap();
+    test_wait::until("renamed file patched into warm PathIndex", || {
+        let (paths, built) = query("renamed");
+        !built && paths.iter().any(|p| p == "work/renamed.txt")
+    });
+    let (after_rename, rebuilt_after_rename) = query("txt");
+    assert!(
+        !rebuilt_after_rename,
+        "targeted watch patch must keep PathIndex warm without full rebuild"
+    );
+    assert!(after_rename.iter().any(|p| p == "keep/steady.txt"));
+    assert!(after_rename.iter().any(|p| p == "work/renamed.txt"));
+    assert!(!after_rename.iter().any(|p| p == "work/old.txt"));
+
+    // Editing `.gitignore` must trigger safe invalidation and hide newly ignored files.
+    std::fs::write(root.join(".gitignore"), "work/renamed.txt\n").unwrap();
+    test_wait::until(".gitignore edit hides newly ignored file", || {
+        let (paths, _) = query("renamed");
+        !paths.iter().any(|p| p == "work/renamed.txt")
+    });
+    svc.watch_project(None);
+    sage_workspace::path_index::forget_project(pid);
+}

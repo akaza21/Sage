@@ -309,6 +309,7 @@ impl BackendRuntime {
                 project_id: project_id.to_owned(),
                 request: req,
                 as_typed: false,
+                compact_receipt: false,
             }),
         )
         .map_err(|e| AppError::InvalidRequest(e.to_string()))?;

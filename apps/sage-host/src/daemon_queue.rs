@@ -4,15 +4,16 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use sage_core::encoded_len::encoded_len;
 use sage_core::sync::lock;
 use sage_host_protocol::event::{HostEvent, SequencedHostEvent};
 use sage_host_runtime::local_engine::LocalHostEngine;
 use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
-pub(crate) const CONTROL_CHANNEL_CAP: usize = 64;
-pub(crate) const REPLY_CHANNEL_CAP: usize = 64;
-pub(crate) const DATA_CHANNEL_CAP: usize = 256;
+pub use crate::daemon_lanes::{
+    CONTROL_MAX_QUEUED_BYTES, DATA_MAX_QUEUED_BYTES, REPLY_MAX_QUEUED_BYTES,
+};
 
 pub(crate) struct ClientHandle {
     pub(crate) events: Arc<Mutex<ClientEventQueue>>,
@@ -301,5 +302,5 @@ fn is_coalescable(event: &HostEvent) -> bool {
 }
 
 fn estimate_event_bytes(event: &SequencedHostEvent) -> usize {
-    serde_json::to_vec(event).map_or(256, |v| v.len())
+    encoded_len(event).unwrap_or(256)
 }

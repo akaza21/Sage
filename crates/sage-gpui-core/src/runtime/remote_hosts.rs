@@ -2,10 +2,13 @@
 
 mod connecting;
 mod connection_try;
+mod connector;
 mod daemon;
+mod dev_ports;
 mod local_helper;
 mod ops;
 mod sign_in;
+mod terminals;
 pub(super) mod transport;
 
 use std::collections::HashMap;
@@ -15,8 +18,10 @@ use std::time::{Duration, Instant};
 
 use sage_acp_store::ListedThread;
 use sage_core::error::AppResult;
+use sage_host_protocol::frame::HostCapabilities;
 use sage_host_protocol::id::HostInstanceId;
 use sage_host_protocol::route::{HostConnectionState, RouteKind};
+use sage_remote_transport::host_manager::ConnectPhaseTimings;
 use sage_remote_transport::host_manager::HostManager;
 use sage_remote_transport::session_mux::SessionTraffic;
 use sage_remote_transport::ssh_config::{DiscoveredSshHost, parse_default_ssh_config};
@@ -199,6 +204,30 @@ impl BackendRuntime {
         for entry in lock(&self.inner.remote_hosts.sessions).values() {
             entry.session.check_connection();
         }
+    }
+
+    pub fn remote_host_capabilities(&self, host_id: HostInstanceId) -> Option<HostCapabilities> {
+        lock(&self.inner.remote_hosts.by_instance)
+            .get(&host_id)
+            .map(|entry| entry.session.capabilities())
+    }
+
+    pub fn remote_host_needs_resync_after_connect(&self, host_id: HostInstanceId) -> bool {
+        lock(&self.inner.remote_hosts.by_instance)
+            .get(&host_id)
+            .is_none_or(|entry| entry.session.needs_resync_after_connect())
+    }
+
+    pub fn remote_host_session_generation(&self, host_id: HostInstanceId) -> Option<u64> {
+        lock(&self.inner.remote_hosts.by_instance)
+            .get(&host_id)
+            .map(|entry| entry.generation)
+    }
+
+    pub fn remote_host_last_connect_timings(&self, host_id: &str) -> Option<ConnectPhaseTimings> {
+        lock(&self.inner.remote_hosts.last_connect_timings)
+            .get(host_id)
+            .cloned()
     }
 
     pub fn connected_remote_host_ids(&self) -> Vec<HostInstanceId> {

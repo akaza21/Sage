@@ -32,11 +32,13 @@ impl AcpStore for DatabaseAcpStore {
         &mut self,
         batches: &[&[StoreMutation]],
     ) -> Vec<Result<StoreCommit, StoreError>> {
-        if batches.len() <= 1
-            || !batches
-                .iter()
-                .all(|batch| matches!(batch, [StoreMutation::AdapterInboundBatch(_)]))
-        {
+        let can_group = |batch: &&[StoreMutation]| {
+            matches!(
+                batch,
+                [StoreMutation::AdapterInboundBatch(_)] | [StoreMutation::SessionNotice(_)]
+            )
+        };
+        if batches.len() <= 1 || !batches.iter().all(can_group) {
             return batches.iter().map(|batch| self.commit(batch)).collect();
         }
         let mut connection = match self.database.write_connection() {
@@ -76,32 +78,44 @@ impl AcpStore for DatabaseAcpStore {
         let mut spends = Vec::new();
         let mut indexed_items = Vec::new();
         for batch in batches {
-            let [StoreMutation::AdapterInboundBatch(command)] = batch else {
-                unreachable!("checked above");
-            };
             let outcome = match transaction.execute_batch("SAVEPOINT group_batch") {
-                Ok(()) => match apply_adapter_inbound_batch_in(&transaction, command) {
-                    Ok(mutation) => {
-                        match transaction.execute_batch("RELEASE SAVEPOINT group_batch") {
-                            Ok(()) => {
+                Ok(()) => {
+                    let applied = match batch {
+                        [StoreMutation::AdapterInboundBatch(command)] => {
+                            apply_adapter_inbound_batch_in(&transaction, command).map(|mutation| {
                                 spends.extend(collect_provider_turn_spends(&transaction, command));
                                 indexed_items
                                     .extend(collect_terminal_text_items(&transaction, command));
-                                Ok(StoreCommit {
+                                StoreCommit {
                                     projection_revision: mutation.projection_revision,
                                     results: vec![StoreMutationResult::AdapterBatch(mutation)],
+                                }
+                            })
+                        }
+                        [StoreMutation::SessionNotice(command)] => {
+                            super::session_notice::record_session_notice_in(&transaction, command)
+                                .map(|revision| StoreCommit {
+                                    projection_revision: revision,
+                                    results: vec![StoreMutationResult::Notice(revision)],
                                 })
+                        }
+                        _ => unreachable!("checked above"),
+                    };
+                    match applied {
+                        Ok(commit) => {
+                            match transaction.execute_batch("RELEASE SAVEPOINT group_batch") {
+                                Ok(()) => Ok(commit),
+                                Err(_) => Err(StoreError::CommitUnknown),
                             }
-                            Err(_) => Err(StoreError::CommitUnknown),
+                        }
+                        Err(error) => {
+                            let _ = transaction.execute_batch(
+                                "ROLLBACK TO SAVEPOINT group_batch; RELEASE SAVEPOINT group_batch",
+                            );
+                            Err(error)
                         }
                     }
-                    Err(error) => {
-                        let _ = transaction.execute_batch(
-                            "ROLLBACK TO SAVEPOINT group_batch; RELEASE SAVEPOINT group_batch",
-                        );
-                        Err(error)
-                    }
-                },
+                }
                 Err(error) => Err(StoreError::from(error)),
             };
             outcomes.push(outcome);
@@ -167,11 +181,9 @@ impl super::DatabaseAcpStore {
         if items.is_empty() {
             return;
         }
-        let index = self.database.chat_search_index();
-        for item in items {
-            if let Err(error) = index.upsert_item(item) {
-                tracing::warn!(%error, "failed to index finished chat item for search");
-            }
+        self.database.bump_items_change_epoch();
+        if let Err(error) = self.database.chat_search_index().upsert_items_batch(items) {
+            tracing::warn!(%error, count = items.len(), "failed to index finished chat items for search");
         }
     }
 }

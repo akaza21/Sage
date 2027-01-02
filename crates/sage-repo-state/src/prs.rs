@@ -14,11 +14,11 @@ use sage_workbench_store::{PullRequestRecord, PullRequestState};
 use tokio::sync::Semaphore;
 
 use crate::{
-    Inner, RepoStateEvent,
     forge::{PrKey, RemoteIdentity},
+    pr_dedup::{BranchCacheKey, PrDedup},
 };
 
-const MAX_ENTRIES: usize = 256;
+pub(crate) const MAX_ENTRIES: usize = 256;
 pub(crate) const MAX_LINKS_PER_CHAT: usize = 64;
 pub(crate) const MAX_LINKED_CHATS: usize = 512;
 pub(crate) const MAX_URLS_PER_LINK: usize = 8;
@@ -37,6 +37,8 @@ pub(crate) struct PrEntry {
     pub(crate) due: Instant,
     pub(crate) failures: u32,
     pub(crate) in_flight: bool,
+    pub(crate) body_fetched: bool,
+    pub(crate) want_body_preview: bool,
     pub(crate) link_refs: u16,
     pub(crate) last_touched: u64,
 }
@@ -93,10 +95,12 @@ pub(crate) struct PrState {
     pub(crate) touch_seq: u64,
     /// Repositories whose batch overflowed stdout and omit `bodyText` until expiry.
     pub(crate) compact_repos: HashMap<(String, String, String), Instant>,
+    pub(crate) dedup: PrDedup,
 }
 
 pub(crate) struct PrRegistry {
     state: Mutex<PrState>,
+    pub(crate) persist_gate: Mutex<()>,
     pub(crate) gh_slots: Semaphore,
     pub(crate) focused: AtomicBool,
 }
@@ -105,6 +109,7 @@ impl Default for PrRegistry {
     fn default() -> Self {
         Self {
             state: Mutex::default(),
+            persist_gate: Mutex::default(),
             gh_slots: Semaphore::new(MAX_GH_PROCESSES),
             focused: AtomicBool::new(true),
         }
@@ -122,6 +127,80 @@ impl PrState {
         self.entries
             .get(key)
             .is_some_and(|entry| entry.link_refs > 0)
+    }
+
+    pub(crate) fn tracked_hosts(&self) -> Vec<String> {
+        let mut hosts = self.dedup.known_hosts();
+        for key in self.entries.keys() {
+            if !hosts.contains(&key.host) {
+                hosts.push(key.host.clone());
+            }
+        }
+        for slot in &self.branches {
+            if !hosts.contains(&slot.target.remote.host) {
+                hosts.push(slot.target.remote.host.clone());
+            }
+        }
+        hosts
+    }
+
+    /// Applies an observed `identity` for `host`. If the account changed,
+    /// purges all cached PR metadata and branch state for `host` immediately so
+    /// private PR details never cross accounts.
+    pub(crate) fn ensure_host_identity(&mut self, host: &str, identity: u64) -> bool {
+        if !self.dedup.sync_host_identity(host, identity) {
+            return false;
+        }
+        self.purge_host_for_account_switch(host);
+        true
+    }
+
+    fn purge_host_for_account_switch(&mut self, host: &str) {
+        let now = Instant::now();
+        self.dedup.invalidate_host(host);
+        self.compact_repos.retain(|(h, _, _), _| h != host);
+        self.entries
+            .retain(|key, entry| key.host != host || entry.link_refs > 0);
+        for (key, entry) in &mut self.entries {
+            if key.host == host {
+                entry.record = placeholder(key);
+                entry.due = now;
+                entry.failures = 0;
+                entry.in_flight = false;
+                entry.body_fetched = false;
+                entry.want_body_preview = false;
+            }
+        }
+        for slot in &mut self.branches {
+            if slot.target.remote.host == host {
+                slot.keys.clear();
+                slot.total = 0;
+                slot.due = None;
+                slot.error = None;
+                slot.in_flight = false;
+            }
+        }
+    }
+
+    pub(crate) fn stash_branch_slot(&mut self, slot: &BranchSlot, now: Instant) {
+        let Some(due) = slot.due.filter(|due| *due > now) else {
+            return;
+        };
+        if slot.in_flight {
+            return;
+        }
+        let Some(identity) = self.dedup.current_identity(&slot.target.remote.host) else {
+            return;
+        };
+        let key = BranchCacheKey::new(
+            &slot.target.remote.host,
+            &slot.target.remote.owner,
+            &slot.target.remote.repo,
+            identity,
+            &slot.target.branch,
+        );
+        self.dedup
+            .save_branch(key, slot.keys.clone(), slot.total, due, slot.error.clone());
     }
 
     fn next_touch(&mut self) -> u64 {
@@ -185,7 +264,7 @@ impl PrState {
         pos
     }
 
-    fn add_restored_link(&mut self, chat_id: &str, key: PrKey) {
+    pub(crate) fn add_restored_link(&mut self, chat_id: &str, key: PrKey) {
         let seq = self.next_touch();
         if let Some(entry) = self.entries.get_mut(&key) {
             entry.link_refs = entry.link_refs.saturating_add(1);
@@ -242,6 +321,7 @@ impl PrState {
             };
             self.evict_entry(&evict);
         }
+        let body_fetched = record.body_preview.is_some();
         self.entries.insert(
             key,
             PrEntry {
@@ -249,6 +329,8 @@ impl PrState {
                 due,
                 failures: 0,
                 in_flight: false,
+                body_fetched,
+                want_body_preview: false,
                 link_refs: 0,
                 last_touched: seq,
             },
@@ -285,53 +367,4 @@ pub(crate) fn placeholder(key: &PrKey) -> PullRequestRecord {
         url: key.url(),
         ..PullRequestRecord::default()
     }
-}
-
-pub(crate) fn restore(inner: &Inner, rows: Vec<(String, PullRequestRecord)>) {
-    let now = Instant::now();
-    let mut state = inner.prs.lock();
-    let mut pre_existing: Vec<(u64, String, PrKey)> = Vec::new();
-    for (chat, keys) in &state.links {
-        let chat_ts = state.chat_touched.get(chat).copied().unwrap_or(0);
-        for key in keys {
-            let entry_ts = state.entries.get(key).map_or(0, |e| e.last_touched);
-            pre_existing.push((chat_ts.max(entry_ts), chat.clone(), key.clone()));
-        }
-    }
-    pre_existing.sort_by_key(|(ts, _, _)| *ts);
-    let mut admitted: Vec<(String, PrKey)> = Vec::new();
-    for (chat_id, record) in rows {
-        let Some(key) = PrKey::from_parts(&record.host, &record.repo, record.number) else {
-            continue;
-        };
-        if !state.links.contains_key(&chat_id) && state.links.len() >= MAX_LINKED_CHATS {
-            continue;
-        }
-        if state
-            .links
-            .get(&chat_id)
-            .is_some_and(|links| links.len() >= MAX_LINKS_PER_CHAT || links.contains(&key))
-        {
-            continue;
-        }
-        if state.entries.len() >= MAX_ENTRIES && !state.entries.contains_key(&key) {
-            continue;
-        }
-        if !state.admit(key.clone(), record, now, false) {
-            continue;
-        }
-        state.add_restored_link(&chat_id, key.clone());
-        admitted.push((chat_id, key));
-    }
-    // `rows` arrive newest-first so the caps keep the most recent links; stamp
-    // LRU recency oldest-to-newest, then re-touch any links created live before
-    // restore finished so the chat open at launch stays newest.
-    for (chat_id, key) in admitted.into_iter().rev() {
-        state.touch_chat_key(&chat_id, &key);
-    }
-    for (_, chat_id, key) in pre_existing {
-        state.touch_chat_key(&chat_id, &key);
-    }
-    drop(state);
-    inner.emit(RepoStateEvent::PullRequestsChanged);
 }

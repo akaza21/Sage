@@ -50,11 +50,12 @@ impl Lane<'_> {
         }
         let shut_down = host.shutdown(deadline).is_ok();
         drop(claim);
-        if shut_down
-            && self.scheduler.active().is_none()
-            && self.runtime.release_recovered(&owner, &host).is_ok()
-        {
-            return Ok(true);
+        if shut_down && self.scheduler.active().is_none() {
+            let stopped_mcp = self.runtime.stop_mcp_listeners();
+            if self.runtime.release_recovered(&owner, &host).is_ok() {
+                let _ = crate::service::runtime_slot::drain_mcp_listeners(&stopped_mcp, deadline);
+                return Ok(true);
+            }
         }
         self.retain_codex_recovery(PendingCodexRecovery::live_host(
             &owner,

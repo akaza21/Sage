@@ -5,6 +5,8 @@ mod persisted_limits;
 mod project_seed;
 mod projection;
 mod recovery;
+#[cfg(any(test, feature = "test-support"))]
+pub mod scale_fixture;
 mod session_config;
 mod store;
 #[cfg(any(test, feature = "test-support"))]
@@ -111,7 +113,9 @@ pub use store::item_ingress::{
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use store::kept_answers::read_for_tests as kept_answers_for_tests;
-pub use store::legacy_welcome::{SIMULATOR_ID, turn_id as legacy_welcome_turn_id};
+pub use store::legacy_welcome::{
+    SIMULATOR_ID, turn_id as legacy_welcome_turn_id, turn_ids_in as legacy_welcome_turn_ids_in,
+};
 pub use store::mutations::{StoreMutation, StoreMutationResult};
 pub use store::native_import::{
     HELD_THREADS, ImportedSession, held_threads, import_lister, imported_session, imported_threads,
@@ -181,9 +185,20 @@ pub use store::store_error::StoreError;
 pub use store::terminal::apply_turn_terminal;
 #[cfg(any(test, feature = "test-support"))]
 pub use store::test_fixtures;
+pub use store::thread_summary_page::{
+    DEFAULT_SUMMARY_PAGE_SIZE, MAX_SUMMARY_PAGE_SIZE, ThreadSummaryCursor, ThreadSummaryPage,
+    ThreadSummaryQuery, ThreadSummaryRow, ThreadSummaryScope, ThreadSummarySort,
+    count_thread_summaries, page_thread_summaries, page_thread_summaries_in,
+};
+pub use store::thread_summary_sync::{
+    BackfillStepOutcome, DEFAULT_SUMMARY_BACKFILL_BATCH, backfill_thread_summaries_step,
+    backfill_thread_summaries_to_completion, sync_dirty_thread_summaries,
+    sync_dirty_thread_summaries_in,
+};
 pub use store::threads::{
-    ListedThread, ThreadChat, ThreadMember, list_threads, load_first_and_latest_prompts,
-    load_thread, load_thread_members, turn_started_since,
+    ListedThread, MAX_THREAD_MEMBERS_BATCH_ROOTS, ThreadChat, ThreadMember, ThreadMembersBatch,
+    list_threads, list_threads_in, load_first_and_latest_prompts, load_thread, load_thread_members,
+    load_thread_members_batch, load_thread_outcome, turn_started_since,
 };
 pub use store::title_attempt::{
     ClaimTiming, TitleAttempt, TitleClaim, apply as apply_title_attempt,

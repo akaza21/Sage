@@ -23,3 +23,21 @@ const _: () = assert!(
 const _: () =
     assert!(LIMITS.wire.normalized_item_bytes <= LIMITS.queues.journal_bytes_per_transaction);
 const _: () = assert!(UNTERMINATED_LINE_BYTES >= LIMITS.wire.frame_bytes as usize);
+const _: () = assert!(LIMITS.durable.chats_global >= LIMITS.durable.chats_per_project);
+const _: () = assert!(LIMITS.durable.sessions_per_project >= LIMITS.durable.chats_per_project);
+const _: () = assert!(LIMITS.durable.sessions_global >= LIMITS.durable.chats_global);
+const _: () = assert!(LIMITS.durable.turns_per_project >= LIMITS.durable.sessions_per_project);
+const _: () = assert!(LIMITS.durable.turns_global >= LIMITS.durable.sessions_global);
+const _: () = assert!(LIMITS.durable.items_global >= LIMITS.durable.turns_global);
+const _: () = assert!(
+    LIMITS.durable.item_bytes_global + LIMITS.durable.fact_bytes_global
+        <= LIMITS.durable.shared_payload_bytes_global
+);
+const _: () =
+    assert!(LIMITS.durable.shared_payload_bytes_global <= LIMITS.migration.live_sqlite_bytes);
+const _: () = assert!(
+    LIMITS.migration.migration_free_bytes
+        >= LIMITS.migration.live_sqlite_bytes
+            + LIMITS.migration.backup_or_temporary_bytes
+            + LIMITS.migration.wal_hard_stop_bytes
+);

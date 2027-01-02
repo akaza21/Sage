@@ -13,7 +13,7 @@ use sage_domain::resource::ResourceRef;
 use sage_editor::{DiskBaseline, DiskFileStat};
 use sage_host_protocol::id::{HostId, RemotePath};
 use sage_host_protocol::rpc::{GitOpRequest, WorkspaceEntryCreateKind, WorkspaceOpRequest};
-use sage_host_runtime::{DirListOutcome, dir_list_error};
+use sage_host_runtime::DirListOutcome;
 use sage_repo_state::RefreshReason;
 
 use super::BackendRuntime;
@@ -47,13 +47,7 @@ impl BackendRuntime {
         root_id: &str,
         relative_path: &str,
     ) -> AppResult<DirectoryListing> {
-        match self.host_for_project(project_id) {
-            HostId::Local => self
-                .inner
-                .engine
-                .list_directory(project_id, root_id, relative_path),
-            host => self.remote_list_directory(host, project_id, root_id, relative_path),
-        }
+        self.list_directory_with_refresh(project_id, root_id, relative_path, false)
     }
 
     pub fn list_directories(
@@ -61,18 +55,7 @@ impl BackendRuntime {
         project_id: &str,
         dirs: &[(String, String)],
     ) -> Vec<((String, String), DirListOutcome)> {
-        match self.host_for_project(project_id) {
-            HostId::Local => self.inner.engine.list_directories(project_id, dirs),
-            host => dirs
-                .iter()
-                .map(|(root_id, rel)| {
-                    let res = self
-                        .remote_list_directory(host, project_id, root_id, rel)
-                        .map_err(dir_list_error);
-                    ((root_id.clone(), rel.clone()), res)
-                })
-                .collect(),
-        }
+        self.list_directories_with_refresh(project_id, dirs, false)
     }
     pub fn read_text_file(&self, project_id: &str, resource: &ResourceRef) -> AppResult<TextFile> {
         match self.host_for_project(project_id) {
@@ -201,11 +184,17 @@ impl BackendRuntime {
         project_id: &str,
         request: BufferSnapshotRequest,
     ) -> AppResult<(EditorSaveResult, Option<DiskFileStat>)> {
+        let resource = request.resource.clone();
         match self.host_for_project(project_id) {
-            HostId::Local => self
-                .inner
-                .engine
-                .save_editor_document_direct_with_stat(project_id, request),
+            HostId::Local => {
+                let res = self
+                    .inner
+                    .engine
+                    .save_editor_document_direct_with_stat(project_id, request)?;
+                self.shared_diff_cache()
+                    .invalidate_resource(HostId::Local, project_id, &resource);
+                Ok(res)
+            }
             host => self
                 .remote_save_editor_document(host, project_id, request, false)
                 .map(|saved| (saved, None)),
@@ -217,11 +206,17 @@ impl BackendRuntime {
         project_id: &str,
         request: BufferSnapshotRequest,
     ) -> AppResult<(EditorSaveResult, Option<DiskFileStat>)> {
+        let resource = request.resource.clone();
         match self.host_for_project(project_id) {
-            HostId::Local => self
-                .inner
-                .engine
-                .save_editor_text_as_typed_direct_with_stat(project_id, request),
+            HostId::Local => {
+                let res = self
+                    .inner
+                    .engine
+                    .save_editor_text_as_typed_direct_with_stat(project_id, request)?;
+                self.shared_diff_cache()
+                    .invalidate_resource(HostId::Local, project_id, &resource);
+                Ok(res)
+            }
             host => self
                 .remote_save_editor_document(host, project_id, request, true)
                 .map(|saved| (saved, None)),
@@ -233,13 +228,20 @@ impl BackendRuntime {
         project_id: &str,
         request: BufferRebaseRequest,
     ) -> AppResult<EditorSaveResult> {
-        match self.host_for_project(project_id) {
+        let resource = request.resource.clone();
+        let host = self.host_for_project(project_id);
+        let res = match host {
             HostId::Local => self
                 .inner
                 .engine
                 .rebase_and_save_editor_document(project_id, request),
-            host => self.remote_rebase_editor_document(host, project_id, request),
+            remote => self.remote_rebase_editor_document(remote, project_id, request),
+        };
+        if res.is_ok() {
+            self.shared_diff_cache()
+                .invalidate_resource(host, project_id, &resource);
         }
+        res
     }
 
     pub fn create_workspace_file(

@@ -1,10 +1,12 @@
 //! Multiplexed loopback tunnels over `WireFrame::TunnelData` (empty = EOF) and
-//! `WireFrame::TunnelCredit` (`262_144` byte window), with `CloseTunnel` on drop.
+//! `WireFrame::TunnelCredit` (`262_144` byte window, strictly on `control_tx` with
+//! residual idle flush so credit never stalls under `#1418`).
 
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError};
 use std::task::{Context, Poll};
+use std::time::{Duration, Instant};
 
 use sage_host_protocol::frame::{RpcLane, WireFrame};
 use sage_host_protocol::rpc::HostRequest;
@@ -13,11 +15,14 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 use crate::TransportError;
-use crate::session_tunnel_entry::{MAX_TUNNEL_CREDIT, TUNNEL_CREDIT_WINDOW, TunnelEntry};
+use crate::session_tunnel_entry::{
+    FlowControlCounters, MAX_TUNNEL_CREDIT, TUNNEL_CREDIT_WINDOW, TunnelEntry,
+};
 use crate::session_wire::MuxInner;
 use crate::socks_proxy::BoxedTunnelStream;
 
 const CREDIT_REPLENISH_THRESHOLD: u32 = 32_768;
+const CREDIT_IDLE_FLUSH: Duration = Duration::from_millis(10);
 const WRITE_CHUNK_BYTES: usize = 32_768;
 
 impl MuxInner {
@@ -74,19 +79,6 @@ impl MuxInner {
         entry.credit_notify.notify_waiters();
     }
 
-    pub(crate) fn close_all_tunnels(&self) {
-        let drained: Vec<_> = self
-            .tunnels
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .drain()
-            .map(|(_, e)| e)
-            .collect();
-        for entry in drained {
-            entry.close_signal();
-        }
-    }
-
     pub(crate) fn send_close_tunnel_best_effort(&self, tunnel_id: u64) {
         if let Some(removed) = self
             .tunnels
@@ -101,16 +93,16 @@ impl MuxInner {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
-            .map(|s| (s.data_tx.clone(), s.control_tx.clone()));
-        let Some((data_tx, control_tx)) = senders else {
+            .map(|s| (s.data_rpc_tx.clone(), s.control_tx.clone()));
+        let Some((data_rpc_tx, control_tx)) = senders else {
             return;
         };
-        let frame = WireFrame::RpcRequest {
-            req_id: self.next_req_id.fetch_add(1, Ordering::Relaxed),
-            lane: RpcLane::Data,
-            payload: HostRequest::CloseTunnel { tunnel_id },
-        };
-        if let Err(err) = data_tx.try_send(frame) {
+        let frame = WireFrame::rpc_request(
+            self.next_req_id.fetch_add(1, Ordering::Relaxed),
+            RpcLane::Data,
+            HostRequest::CloseTunnel { tunnel_id },
+        );
+        if let Err(err) = data_rpc_tx.try_send(frame) {
             let _ = control_tx.try_send(err.into_inner());
         }
     }
@@ -125,8 +117,8 @@ pub(crate) fn attach_loopback_tunnel(
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .as_ref()
-        .map(|s| (s.control_tx.clone(), s.data_tx.clone()));
-    let Some((control_tx, data_tx)) = senders else {
+        .map(|s| (s.control_tx.clone(), s.tunnel_data_tx.clone()));
+    let Some((control_tx, tunnel_data_tx)) = senders else {
         inner.send_close_tunnel_best_effort(tunnel_id);
         return Err(TransportError::Closed);
     };
@@ -146,14 +138,38 @@ pub(crate) fn attach_loopback_tunnel(
     let (client_io, bridge_io) = tokio::io::duplex(TUNNEL_CREDIT_WINDOW as usize);
     let (mut bridge_read, mut bridge_write) = tokio::io::split(bridge_io);
     let inbound_entry = Arc::clone(&entry);
+    let inbound_flow = Arc::clone(&inner.tunnel_flow);
     let inbound_task = tokio::spawn(async move {
         let mut unacked = 0_u32;
-        while let Some(chunk) = inbound_entry.pop_inbound().await {
+        loop {
+            let next_chunk = if unacked > 0 {
+                match tokio::time::timeout(CREDIT_IDLE_FLUSH, inbound_entry.pop_inbound()).await {
+                    Ok(chunk) => chunk,
+                    Err(_) => {
+                        let credit = WireFrame::TunnelCredit {
+                            tunnel_id,
+                            add_bytes: unacked,
+                        };
+                        if control_tx.send(credit).await.is_err() {
+                            break;
+                        }
+                        inbound_flow.record_credit_sent(unacked);
+                        unacked = 0;
+                        continue;
+                    }
+                }
+            } else {
+                inbound_entry.pop_inbound().await
+            };
+            let Some(chunk) = next_chunk else {
+                break;
+            };
             if chunk.is_empty() || bridge_write.write_all(&chunk).await.is_err() {
                 break;
             }
             unacked = unacked.saturating_add(u32::try_from(chunk.len()).unwrap_or(u32::MAX));
-            if unacked >= CREDIT_REPLENISH_THRESHOLD {
+            if unacked >= CREDIT_REPLENISH_THRESHOLD || !inbound_entry.has_queued_inbound() {
+                // Always send TunnelCredit strictly on control_tx (never on data lane!).
                 let credit = WireFrame::TunnelCredit {
                     tunnel_id,
                     add_bytes: unacked,
@@ -161,6 +177,7 @@ pub(crate) fn attach_loopback_tunnel(
                 if control_tx.send(credit).await.is_err() {
                     break;
                 }
+                inbound_flow.record_credit_sent(unacked);
                 unacked = 0;
             }
         }
@@ -172,6 +189,7 @@ pub(crate) fn attach_loopback_tunnel(
         Arc::clone(&entry.credit_notify),
         Arc::clone(&entry.closed),
     );
+    let outbound_flow = Arc::clone(&inner.tunnel_flow);
     let outbound_task = tokio::spawn(async move {
         let (mut buf, mut stream_seq) = (vec![0_u8; WRITE_CHUNK_BYTES], 1_u64);
         loop {
@@ -182,7 +200,7 @@ pub(crate) fn attach_loopback_tunnel(
                         stream_seq,
                         chunk: Vec::new(),
                     };
-                    let _ = data_tx.send(eof).await;
+                    let _ = tunnel_data_tx.send(eof).await;
                     break;
                 }
                 Ok(n) => n,
@@ -190,7 +208,9 @@ pub(crate) fn attach_loopback_tunnel(
             };
             let mut off = 0_usize;
             while off < n {
-                let Some(take) = take_credit(&credit, &notify, &closed, n - off).await else {
+                let Some(take) =
+                    take_credit(&credit, &notify, &closed, n - off, &outbound_flow).await
+                else {
                     return;
                 };
                 let frame = WireFrame::TunnelData {
@@ -198,7 +218,7 @@ pub(crate) fn attach_loopback_tunnel(
                     stream_seq,
                     chunk: buf[off..off + take].to_vec(),
                 };
-                if data_tx.send(frame).await.is_err() {
+                if tunnel_data_tx.send(frame).await.is_err() {
                     return;
                 }
                 stream_seq = stream_seq.saturating_add(1);
@@ -221,18 +241,23 @@ async fn take_credit(
     notify: &Notify,
     closed: &AtomicBool,
     wanted: usize,
+    flow: &FlowControlCounters,
 ) -> Option<usize> {
     loop {
         if closed.load(Ordering::Acquire) {
             return None;
         }
         let notified = notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
         let avail = credit.load(Ordering::Acquire);
         if avail == 0 {
             if closed.load(Ordering::Acquire) {
                 return None;
             }
+            let starved_at = Instant::now();
             notified.await;
+            flow.record_starvation(starved_at.elapsed());
             continue;
         }
         let take = (wanted as u64).min(avail);

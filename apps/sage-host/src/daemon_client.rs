@@ -1,6 +1,6 @@
 //! Client stream handling (local IPC + Tailscale loopback WS) and daemon RPC execution.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::pin::pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError};
@@ -8,22 +8,19 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use sage_host_protocol::codec::FramePartAssembler;
-use sage_host_protocol::event::HostEvent;
-use sage_host_protocol::frame::{
-    HostCapabilities, MAX_UPLOAD_FRAME_BYTES, PROTOCOL_VERSION, WireFrame, too_large_to_send,
-};
-use sage_host_protocol::rpc::HostRpcError;
+use sage_host_protocol::frame::{MAX_UPLOAD_FRAME_BYTES, PROTOCOL_VERSION, WireFrame};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::{Notify, mpsc, watch};
+use tokio::sync::{Notify, watch};
 use tokio_tungstenite::WebSocketStream;
 
-use crate::daemon_queue::{
-    CONTROL_CHANNEL_CAP, ClientEventQueue, ClientHandle, DATA_CHANNEL_CAP, DaemonState,
-    HandshakeGuard, REPLY_CHANNEL_CAP,
+use crate::daemon_lanes::{encode_outbound_frame, outbound_lanes};
+use crate::daemon_queue::{ClientEventQueue, ClientHandle, DaemonState, HandshakeGuard};
+use crate::daemon_rpc::{
+    InFlightRpcs, RpcRequestArgs, cancel_all_rpcs, cancel_rpc_request, dispatch_rpc_request,
 };
-use crate::daemon_rpc::{InFlightRpcs, cancel_all_rpcs, cancel_rpc_request, dispatch_rpc_request};
 use crate::daemon_tunnels::ClientTunnels;
-use crate::daemon_wire::{ClientReader, ClientWriter, WriteFrameError};
+use crate::daemon_wire::{ClientReader, ClientWriter};
+use crate::daemon_writer::run_client_writer;
 use crate::ipc::LocalStream;
 
 const HELLO_LIMIT: Duration = Duration::from_secs(10);
@@ -62,7 +59,7 @@ pub(crate) async fn handle_ws_client<S>(
     serve_client(
         state,
         ClientReader::Ws(r),
-        ClientWriter::Ws(w),
+        ClientWriter::ws(w),
         true,
         handshake_guard,
         until,
@@ -119,9 +116,11 @@ async fn serve_client<S>(
     let conn_id = NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed);
     let event_queue = Arc::new(std::sync::Mutex::new(ClientEventQueue::new(event_log_id)));
     let event_notify = Arc::new(Notify::new());
-    let (resume_event_seq, replay_available) = {
+    let (resume_event_seq, replay_available, replay_pending) = {
         // Hold `ring` then `clients` (same lock order as `dispatch_sequenced_event`) so no
-        // event broadcast during handshake or `HelloAck` write can be lost.
+        // event broadcast during handshake or `HelloAck` write can be lost. Keep the bounded
+        // 512-event / 2 MiB replay snapshot separate from the 256-event steady-state queue
+        // (`#1414`) so full ring replays never shed or emit false `Resync`s.
         let ring = state.ring.lock().unwrap_or_else(PoisonError::into_inner);
         let replay = if last_event_log_id == Some(event_log_id) {
             ring.replay_from(last_event_seq)
@@ -130,12 +129,7 @@ async fn serve_client<S>(
         };
         let replay_available = replay.is_some();
         let resume_seq = ring.latest_seq();
-        if let Some(missed) = replay {
-            let mut q = event_queue.lock().unwrap_or_else(PoisonError::into_inner);
-            for ev in missed {
-                q.push(ev);
-            }
-        }
+        let replay_pending = replay.map(VecDeque::from).unwrap_or_default();
         let mut clients = state.clients.lock().unwrap_or_else(PoisonError::into_inner);
         tracing::debug!(%client_id, conn_id, count = clients.len() + 1, "client connected");
         clients.insert(
@@ -149,7 +143,7 @@ async fn serve_client<S>(
         state.engine.connect_client(&client_id);
         drop(clients);
         drop(ring);
-        (resume_seq, replay_available)
+        (resume_seq, replay_available, replay_pending)
     };
     drop(handshake_guard);
 
@@ -161,70 +155,17 @@ async fn serve_client<S>(
     }
     event_notify.notify_one();
 
-    let (control_tx, mut control_rx) = mpsc::channel::<WireFrame>(CONTROL_CHANNEL_CAP);
-    let (reply_tx, mut reply_rx) = mpsc::channel::<WireFrame>(REPLY_CHANNEL_CAP);
-    let (data_tx, mut data_rx) = mpsc::channel::<WireFrame>(DATA_CHANNEL_CAP);
+    let (lanes, receivers) = outbound_lanes();
     let (writer_closed_tx, mut writer_closed_rx) = watch::channel(false);
-
-    let writer_queue = Arc::clone(&event_queue);
-    let writer_notify = Arc::clone(&event_notify);
-    let writer_task = tokio::spawn(async move {
-        loop {
-            let next_frame = tokio::select! {
-                biased;
-                Some(frame) = control_rx.recv() => Some(frame),
-                Some(frame) = reply_rx.recv() => Some(frame),
-                Some(frame) = data_rx.recv() => Some(frame),
-                _ = writer_notify.notified() => {
-                    let ev = writer_queue
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .pop();
-                    if ev.is_some() {
-                        writer_notify.notify_one();
-                    }
-                    ev.map(|seq_ev| WireFrame::Event {
-                        event_log_id: seq_ev.event_log_id,
-                        seq: seq_ev.seq,
-                        event: seq_ev.event,
-                    })
-                }
-                else => break,
-            };
-            let Some(frame) = next_frame else {
-                continue;
-            };
-            match writer.write_frame(&frame, allow_48k).await {
-                Ok(()) => {}
-                Err(WriteFrameError::FrameTooLarge { len, max_bytes }) => {
-                    tracing::warn!(len, max_bytes, "dropping oversized outbound wire frame");
-                    let fallback = match frame {
-                        WireFrame::RpcResponse { req_id, .. } => Some(WireFrame::RpcResponse {
-                            req_id,
-                            result: Err(HostRpcError::InvalidRequest {
-                                message: too_large_to_send(max_bytes),
-                            }),
-                        }),
-                        WireFrame::Event {
-                            event_log_id, seq, ..
-                        } => Some(WireFrame::Event {
-                            event_log_id,
-                            seq,
-                            event: HostEvent::Resync,
-                        }),
-                        _ => None,
-                    };
-                    if let Some(err_frame) = fallback
-                        && writer.write_frame(&err_frame, allow_48k).await.is_err()
-                    {
-                        break;
-                    }
-                }
-                Err(WriteFrameError::Transport) => break,
-            }
-        }
-        let _ = writer_closed_tx.send(true);
-    });
+    let writer_task = tokio::spawn(run_client_writer(
+        writer,
+        allow_48k,
+        receivers,
+        replay_pending,
+        Arc::clone(&event_queue),
+        Arc::clone(&event_notify),
+        writer_closed_tx,
+    ));
 
     let in_flight: InFlightRpcs = Arc::new(std::sync::Mutex::new(HashMap::new()));
     let tunnels = Arc::new(ClientTunnels::new());
@@ -241,7 +182,10 @@ async fn serve_client<S>(
         };
         match frame {
             WireFrame::Ping { nonce } => {
-                let _ = control_tx.try_send(WireFrame::Pong { nonce });
+                if let Some(json) = encode_outbound_frame(WireFrame::Pong { nonce }) {
+                    let len = json.len();
+                    let _ = lanes.control.try_send(json, len);
+                }
             }
             WireFrame::TerminalCredit { handle, add_bytes } => {
                 let _ = state.engine.add_terminal_credit(handle, add_bytes);
@@ -257,6 +201,7 @@ async fn serve_client<S>(
                 req_id,
                 lane,
                 payload,
+                action_id,
             } => {
                 dispatch_rpc_request(
                     &state,
@@ -264,12 +209,13 @@ async fn serve_client<S>(
                     &in_flight,
                     &tunnels,
                     &mut next_rpc_seq,
-                    req_id,
-                    lane,
-                    payload,
-                    &control_tx,
-                    &reply_tx,
-                    &data_tx,
+                    RpcRequestArgs {
+                        req_id,
+                        lane,
+                        payload,
+                        action_id,
+                    },
+                    &lanes,
                 )
                 .await;
             }
@@ -281,6 +227,7 @@ async fn serve_client<S>(
 
     tunnels.close_all();
     cancel_all_rpcs(&in_flight);
+    drop(lanes);
     writer_task.abort();
     remove_client(&state, &client_id, conn_id, &event_notify);
 }
@@ -303,16 +250,7 @@ fn hello_ack(
         host_version: env!("CARGO_PKG_VERSION").to_owned(),
         daemon_pid: std::process::id(),
         remote_server_kind: state.engine.server_kind(),
-        capabilities: HostCapabilities {
-            worktrees: true,
-            port_forward_tunnel: true,
-            tailscale_serve,
-            frame_parts_48k: true,
-            browser_mcp: true,
-            prompt_attachment_upload: true,
-            agent_login: true,
-            artifact_search: true,
-        },
+        capabilities: state.engine.capabilities(tailscale_serve),
         resume_event_seq,
         replay_available,
     }

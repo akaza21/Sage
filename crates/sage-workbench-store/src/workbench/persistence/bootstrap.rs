@@ -1,6 +1,7 @@
-use rusqlite::{OptionalExtension, params};
+use std::collections::HashMap;
+
+use rusqlite::params;
 use sage_core::error::{AppResult, refuse};
-use sage_db::error::SqliteResultExt;
 use sage_db::query::Query;
 
 use super::harness_catalog::HarnessCatalogRestore;
@@ -14,24 +15,41 @@ pub(super) fn restore_harnesses<C: HarnessCatalogRestore>(
     catalog: &C,
 ) -> AppResult<Vec<HarnessDefinition>> {
     let mut definitions = catalog.definitions();
-
-    let mut statement = connection
-        .prepare(
-            "SELECT s.binding_id FROM chat_tabs t
-         JOIN agent_sessions s ON s.project_id=t.project_id AND s.chat_id=t.chat_id
-         LEFT JOIN chat_session_heads h ON h.project_id=s.project_id AND h.chat_id=s.chat_id
-         WHERE t.project_id=?1 AND t.tab_id=?2 AND s.legacy=0
-         ORDER BY CASE WHEN s.id=h.session_id THEN 0 ELSE 1 END, s.ordinal DESC
-         LIMIT 1",
-        )
-        .db()?;
-    for tab in tabs.iter().filter(|tab| tab.kind == "chat") {
-        let binding: Option<String> = statement
-            .query_row(params![project_id, tab.id], |row| row.get(0))
-            .optional()
-            .db()?;
-        if let Some(binding) = binding {
-            catalog.restore_binding(&binding, &mut definitions);
+    let chat_tab_ids: Vec<&str> = tabs
+        .iter()
+        .filter(|tab| tab.kind == "chat")
+        .map(|tab| tab.id.as_str())
+        .collect();
+    if chat_tab_ids.is_empty() {
+        return Ok(definitions);
+    }
+    let ids_json = serde_json::json!(chat_tab_ids).to_string();
+    let bindings: HashMap<String, String> = connection
+        .rows(
+            "WITH tab_ids(id) AS (
+               SELECT DISTINCT value FROM json_each(?2)
+             )
+             SELECT tab_ids.id, (
+               SELECT s.binding_id
+               FROM chat_tabs t
+               JOIN agent_sessions s
+                 ON s.project_id = t.project_id AND s.chat_id = t.chat_id
+               LEFT JOIN chat_session_heads h
+                 ON h.project_id = s.project_id AND h.chat_id = s.chat_id
+               WHERE t.project_id = ?1 AND t.tab_id = tab_ids.id AND s.legacy = 0
+               ORDER BY CASE WHEN s.id = h.session_id THEN 0 ELSE 1 END, s.ordinal DESC
+               LIMIT 1
+             ) AS binding_id
+             FROM tab_ids",
+            params![project_id, ids_json],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+        )?
+        .into_iter()
+        .filter_map(|(tab_id, binding)| binding.map(|binding| (tab_id, binding)))
+        .collect();
+    for tab_id in chat_tab_ids {
+        if let Some(binding) = bindings.get(tab_id) {
+            catalog.restore_binding(binding, &mut definitions);
         }
     }
     Ok(definitions)

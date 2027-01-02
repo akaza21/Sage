@@ -88,11 +88,11 @@ impl ChatFind {
         self.key = None;
     }
 
-    pub(super) fn forget_chat(&mut self) {
+    pub(super) fn forget_chat(&mut self, scope: SelectionScope, cx: &mut App) {
         self.forget_steps();
         self.forget_matches();
         self.query.clear();
-        self.parsed.clear();
+        self.parsed.clear_scope(scope, cx);
     }
 
     pub(super) fn note_new_text(&mut self) -> bool {

@@ -55,7 +55,7 @@ pub fn server_request_kind(
     turn_id: &str,
     request_id: &str,
 ) -> Result<Option<String>, StoreError> {
-    Ok(database.connection().maybe(
+    Ok(database.read_connection().maybe(
         "SELECT kind FROM server_requests WHERE project_id=?1 AND chat_id=?2 AND session_id=?3
              AND runtime_epoch=?4 AND turn_id=?5 AND id=?6",
         owner_params![owner, turn_id, request_id],
@@ -69,7 +69,7 @@ pub fn browser_turn_is_live(
     binding_digest: &str,
 ) -> Result<bool, StoreError> {
     Ok(turn_is_live(
-        &database.connection(),
+        &database.read_connection(),
         owner,
         turn_id,
         Some(binding_digest),
@@ -80,7 +80,7 @@ pub fn probe_child_transcript(
     database: &Database,
     scope: &ChildTranscriptScope,
 ) -> Result<(Option<String>, Option<String>, bool), ChildTranscriptStoreError> {
-    let connection = database.connection();
+    let connection = database.read_connection();
     let row: Option<(String, String)> = connection
         .maybe(
             "SELECT capabilities_json, binding_id FROM agent_sessions WHERE id=?1 AND project_id=?2 AND chat_id=?3",
@@ -103,7 +103,7 @@ pub fn load_texts_missed_by_agent(
     database: &Database,
     session: &SageAgentSessionId,
 ) -> Result<Vec<String>, StoreError> {
-    Ok(database.connection().cached_rows(
+    Ok(database.read_connection().cached_rows(
         concat!(
             "SELECT i.payload_json FROM agent_sessions current
          JOIN agent_sessions known ON known.id=current.resumes_session_id
@@ -139,7 +139,7 @@ pub fn load_cut_off_turn_texts(
     session: &SageAgentSessionId,
     runtime_epoch: RuntimeEpoch,
 ) -> Result<Vec<CutOffText>, StoreError> {
-    Ok(database.connection().cached_rows(
+    Ok(database.read_connection().cached_rows(
         concat!(
             "WITH latest AS (
            SELECT t.id,t.state,t.session_id,t.runtime_epoch,s.binding_id

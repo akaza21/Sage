@@ -24,6 +24,7 @@ pub(super) struct WorkerCtx {
     pub is_sandbox: bool,
     pub screencast_enabled: bool,
     pub frozen: bool,
+    pub frame_gate: sage_browser::TabFrameGate,
     pub screencast_failures: u8,
     pub screencast_retry_at: Option<Instant>,
     pub started_nav: Option<StartedNavigation>,
@@ -343,8 +344,11 @@ impl WorkerCtx {
             }
             C::SetFrozen(next_frozen) => {
                 self.frozen = next_frozen;
+                self.frame_gate.set_frozen(next_frozen);
                 if next_frozen {
                     self.screencast_enabled = false;
+                    s.input_frame_due = None;
+                    let _ = s.stop_screencast();
                 } else {
                     (self.screencast_failures, self.screencast_retry_at) = (0, None);
                 }

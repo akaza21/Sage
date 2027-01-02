@@ -1,13 +1,15 @@
 pub mod arena;
 mod build;
 mod cache;
+mod patch;
+mod patch_helpers;
 pub mod query;
 mod score;
 mod walker;
 
 use std::{
     sync::{
-        Arc, Mutex, MutexGuard, TryLockError,
+        Arc, Mutex, TryLockError,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
@@ -16,13 +18,20 @@ use std::{
 
 use walker::on_walker;
 
-use crate::{file_walk::MAX_WORKSPACE_FILES, ignore_rules::IgnoreRules, path_glob::PathGlobs};
+use crate::{
+    dir_cache::{self, RootCacheKey},
+    ignore_rules::IgnoreRules,
+    path_glob::PathGlobs,
+    root_identity_path,
+};
 
-use build::Walk;
-use cache::{DEFAULT_IDLE_EVICT_AFTER, IndexedRoot, ProjectIndex, Slot};
+use build::{Walk, WalkCache};
+use cache::{
+    DEFAULT_IDLE_EVICT_AFTER, IndexedRoot, MAX_INDEXED_FILES, ProjectIndex, Slot, TRIM_FROM,
+    free_on_walker, invalidate_project_slot, lock_index,
+};
 pub use cache::{IndexInputs, MAX_CACHED_INDEX_BYTES, MAX_CACHED_INDEX_PROJECTS};
-
-const MAX_INDEXED_FILES: usize = MAX_WORKSPACE_FILES as usize;
+pub use patch::{MAX_TARGETED_PATCH_DIRS, PatchOutcome, notify_paths_changed, patch_dirty_dirs};
 
 struct Walking {
     stop: Arc<AtomicBool>,
@@ -30,30 +39,24 @@ struct Walking {
 
 impl Drop for Walking {
     fn drop(&mut self) {
-        let mut slot = lock(&INDEX);
+        let mut slot = lock_index();
         slot.walks
             .retain(|(_, stop)| !Arc::ptr_eq(stop, &self.stop));
     }
 }
 
-static INDEX: Mutex<Slot> = Mutex::new(Slot::new());
 static BUILDING: Mutex<()> = Mutex::new(());
 static LATEST_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 const WALKER_WAIT: Duration = Duration::from_secs(2);
 const WAIT_CHECK: Duration = Duration::from_millis(5);
-const TRIM_FROM: usize = 1 << 20;
 const MAX_CANCELLED_WALK_RETRIES: usize = 8;
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    sage_core::sync::lock(mutex)
-}
 
 #[derive(Clone, Copy)]
 pub struct Ticket(u64);
 
 pub fn ticket() -> Ticket {
-    Ticket(lock(&INDEX).epoch)
+    Ticket(lock_index().epoch)
 }
 
 fn begin_walk(slot: &mut Slot, project_id: &str) -> Walking {
@@ -63,7 +66,8 @@ fn begin_walk(slot: &mut Slot, project_id: &str) -> Walking {
 }
 
 pub fn forget_project(project_id: &str) {
-    let mut slot = lock(&INDEX);
+    dir_cache::invalidate_project(project_id);
+    let mut slot = lock_index();
     slot.note_forgotten(project_id);
     slot.stop_walks(|id| id == project_id);
     let dropped = slot.take_project(project_id);
@@ -76,30 +80,24 @@ pub fn forget_project(project_id: &str) {
 /// Drops a project's cached index when watcher events create, delete, or overflow paths,
 /// so the next Quick Open rebuilds from disk while clean projects serve in <1ms.
 pub fn invalidate_project(project_id: &str) {
-    let mut slot = lock(&INDEX);
-    slot.stop_walks(|id| id == project_id);
-    let dropped = slot.take_project(project_id);
-    drop(slot);
-    if let Some(index) = dropped {
-        free_on_walker(index);
-    }
+    invalidate_project_slot(project_id);
 }
 
 /// Updates whether `project_id` has an active, healthy workspace watcher.
 /// Unwatched projects expire after `UNWATCHED_TTL` even while Quick Open stays active.
 pub fn set_watched(project_id: &str, watched: bool) {
-    lock(&INDEX).set_watched(project_id, watched);
+    lock_index().set_watched(project_id, watched);
 }
 
 /// Clears all watched-project markers on watcher shutdown.
 pub fn clear_watched() {
-    lock(&INDEX).watched.clear();
+    lock_index().watched.clear();
 }
 
 /// Marks `project_id` as the active focus while retaining up to `MAX_CACHED_INDEX_PROJECTS`
 /// recently used indexes in the LRU cache.
 pub fn focus_project(project_id: &str) {
-    let mut slot = lock(&INDEX);
+    let mut slot = lock_index();
     slot.epoch += 1;
     slot.focus = Some((project_id.to_owned(), slot.epoch));
     slot.stop_walks(|id| id != project_id);
@@ -123,7 +121,7 @@ pub fn evict_if_idle_with_pressure(now: Instant, under_memory_pressure: bool) ->
 
 pub fn evict_if_idle_after(now: Instant, max_idle: Duration) -> usize {
     let evicted = {
-        let mut slot = lock(&INDEX);
+        let mut slot = lock_index();
         slot.evict_idle(now, max_idle)
     };
     let count = evicted.len();
@@ -168,7 +166,7 @@ fn ready(
         return readied(index, false);
     }
     let wanted =
-        || !superseded(generation) && !lock(&INDEX).forgotten_since(&inputs.project_id, ticket.0);
+        || !superseded(generation) && !lock_index().forgotten_since(&inputs.project_id, ticket.0);
     let _building = loop {
         match BUILDING.try_lock() {
             Ok(building) => break building,
@@ -183,7 +181,7 @@ fn ready(
     let mut retries = 0;
     loop {
         let (walking, old) = {
-            let mut slot = lock(&INDEX);
+            let mut slot = lock_index();
             if superseded(generation) || slot.forgotten_since(&inputs.project_id, ticket.0) {
                 return None;
             }
@@ -197,7 +195,7 @@ fn ready(
         let built = walk(inputs, &walking.stop);
         let mut retry = false;
         let outcome = {
-            let mut slot = lock(&INDEX);
+            let mut slot = lock_index();
             let cancelled = walking.stop.load(Ordering::Acquire);
             slot.walks
                 .retain(|(_, stop)| !Arc::ptr_eq(stop, &walking.stop));
@@ -238,7 +236,7 @@ fn ready(
 fn current(inputs: &IndexInputs) -> Option<Arc<ProjectIndex>> {
     let now = Instant::now();
     let stale = {
-        let mut slot = lock(&INDEX);
+        let mut slot = lock_index();
         let pos = slot
             .projects
             .iter()
@@ -307,14 +305,6 @@ fn walk(inputs: &IndexInputs, stop: &Arc<AtomicBool>) -> Option<ProjectIndex> {
     }
 }
 
-fn free_on_walker(index: Arc<ProjectIndex>) {
-    on_walker(Box::new(move || {
-        let large = index.heap_bytes() >= TRIM_FROM;
-        drop(index);
-        large
-    }));
-}
-
 fn build_index(inputs: &IndexInputs, stop: &AtomicBool) -> Option<ProjectIndex> {
     build_index_within(inputs, MAX_INDEXED_FILES, stop)
 }
@@ -328,27 +318,57 @@ fn build_index_within(
     let count = inputs.roots.len();
     let mut used = 0;
     let mut roots = Vec::with_capacity(count);
+    let shared_cache = dir_cache::shared();
     for (position, (root_id, root)) in inputs.roots.iter().enumerate() {
         if stop.load(Ordering::Acquire) {
             return None;
         }
-        let rules = IgnoreRules::load(
-            root,
-            inputs.use_ignore_files,
-            inputs.global_excludes.as_deref(),
-        );
+        let cache_key = RootCacheKey::new(&inputs.project_id, root_id);
+        let (cached_rules, walk_cache) = match root_identity_path(root) {
+            Ok(root_identity) => {
+                let (rules, ignore_gen) = shared_cache.rules_for_root(
+                    &cache_key,
+                    root,
+                    root_identity,
+                    inputs.use_ignore_files,
+                    inputs.global_excludes.as_deref(),
+                );
+                (
+                    Some(rules),
+                    Some(WalkCache {
+                        cache: shared_cache,
+                        key: cache_key,
+                        root_identity,
+                        ignore_gen,
+                    }),
+                )
+            }
+            Err(_) => (None, None),
+        };
+        let fallback_rules = cached_rules.is_none().then(|| {
+            IgnoreRules::load(
+                root,
+                inputs.use_ignore_files,
+                inputs.global_excludes.as_deref(),
+            )
+        });
+        let rules: &IgnoreRules = cached_rules
+            .as_deref()
+            .or(fallback_rules.as_ref())
+            .expect("ignore rules");
         let walked = Walk {
-            rules: &rules,
+            rules,
             excluded: &excluded,
             stop,
             room: (limit - used) / (count - position),
             expect: (0, 0),
+            cache: walk_cache,
         }
         .run(root)?;
         used += walked.arena.len();
         roots.push(IndexedRoot {
             root_id: root_id.clone(),
-            arena: walked.arena,
+            arena: Arc::new(walked.arena),
             truncated: walked.truncated,
         });
     }

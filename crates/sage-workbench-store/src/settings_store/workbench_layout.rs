@@ -41,6 +41,10 @@ fn has_two_levels(connection: &Connection) -> AppResult<bool> {
     Ok(table_sql(connection, "workbench_layout")?.is_some_and(|sql| !sql.contains("'surface'")))
 }
 
+pub(super) fn needs_upgrade(connection: &Connection) -> AppResult<bool> {
+    has_two_levels(connection)
+}
+
 pub(super) fn backup_before_migrate(connection: &Connection, path: &Path) -> AppResult<bool> {
     Ok(has_two_levels(connection)? && backup_once(connection, path, "pre-surface-level.bak"))
 }
@@ -77,28 +81,45 @@ fn replace_two_level_table(connection: &Connection) -> AppResult<()> {
     ))
 }
 
+fn read_in(connection: &Connection) -> AppResult<Option<WorkbenchLayout>> {
+    ROW.read(connection, |row| {
+        let Named(window_mode) = row.get(1)?;
+        let agent_pane_open = row.get(3)?;
+        Ok(WorkbenchLayout {
+            editor_tool_rail_width: row.get(0)?,
+            window_mode,
+            agent_sidebar_width: row.get(2)?,
+            agent_pane_open,
+            agent_pane_maximized: agent_pane_open && row.get(4)?,
+            agent_pane_width: row.get(5)?,
+            agent_overview_percent: row.get(6)?,
+            editor_panel_height: row.get(7)?,
+        })
+    })
+}
+
 impl SettingsStore {
     pub fn workbench_layout(&self) -> AppResult<Option<WorkbenchLayout>> {
-        ROW.read(&self.lock(), |row| {
-            let Named(window_mode) = row.get(1)?;
-            let agent_pane_open = row.get(3)?;
-            Ok(WorkbenchLayout {
-                editor_tool_rail_width: row.get(0)?,
-                window_mode,
-                agent_sidebar_width: row.get(2)?,
-                agent_pane_open,
-                agent_pane_maximized: agent_pane_open && row.get(4)?,
-                agent_pane_width: row.get(5)?,
-                agent_overview_percent: row.get(6)?,
-                editor_panel_height: row.get(7)?,
-            })
-        })
+        read_in(&self.read_connection())
     }
 
     pub fn set_workbench_layout(&self, layout: WorkbenchLayout) -> AppResult<WorkbenchLayout> {
+        let normalized = layout.normalized();
+        let _ = self.flush_final_layout(normalized)?;
+        Ok(normalized)
+    }
+
+    /// Persists `layout` only when its normalized value differs from the
+    /// already-committed row, returning `true` if a write occurred and `false`
+    /// when coalesced as an unchanged no-op (#1443).
+    pub fn flush_final_layout(&self, layout: WorkbenchLayout) -> AppResult<bool> {
         let layout = layout.normalized();
+        let connection = self.lock();
+        if read_in(&connection)? == Some(layout) {
+            return Ok(false);
+        }
         ROW.save(
-            &self.lock(),
+            &connection,
             params![
                 layout.editor_tool_rail_width,
                 Named(layout.window_mode),
@@ -110,6 +131,8 @@ impl SettingsStore {
                 layout.editor_panel_height,
             ],
         )?;
-        Ok(layout)
+        drop(connection);
+        self.record_write();
+        Ok(true)
     }
 }

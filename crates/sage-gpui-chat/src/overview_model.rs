@@ -90,36 +90,55 @@ impl OverviewModel {
         model.changed_count = files.len();
         model.command_count = files.iter().filter(|f| f.by_command).count();
 
-        let pid = snap.active_project.as_ref().map(|p| p.id.as_str());
-        let cid = snap.active_chat_id.as_deref();
-        let notes = snap
-            .overview_artifacts
-            .db
-            .as_ref()
-            .filter(|(p, c, _, _, _)| pid == Some(p.as_str()) && cid == Some(c.as_str()))
-            .map_or(&[][..], |(_, _, _, _, anns)| anns.as_slice());
-        let catalog = snap.active_chat_artifact_catalog();
-        model.artifact_count = catalog.len();
-        model.artifact_rows = catalog
-            .into_iter()
-            .take(MAX_ARTIFACT_ROWS)
-            .map(|a| OverviewArtifactRow {
-                icon: artifact_kind_icon(a.kind, &a.lang),
-                workspace_path: match &a.origin {
-                    ArtifactOrigin::WorkspaceFile { resource, .. } => {
-                        Some(resource.relative_path.clone())
+        let catalog = snap.active_chat_artifact_catalog_shared();
+        let overview = snap.active_chat_artifact_overview();
+        let has_db_catalog = snap.overview_artifacts.db.as_ref().is_some_and(|e| {
+            e.host_id == snap.active_host_id()
+                && snap
+                    .active_project
+                    .as_ref()
+                    .is_some_and(|p| p.id == e.project_id)
+                && snap.active_chat_id.as_deref() == Some(e.chat_id.as_str())
+        });
+        if !has_db_catalog && let Some(ov) = overview {
+            model.artifact_count = ov.total_count.max(catalog.len());
+            model.artifact_rows = ov
+                .top_items
+                .iter()
+                .take(MAX_ARTIFACT_ROWS)
+                .map(|summary| {
+                    let art =
+                        crate::agent::artifact_surface::summary_to_chat_artifact(summary, None);
+                    OverviewArtifactRow {
+                        icon: artifact_kind_icon(art.kind, &art.lang),
+                        workspace_path: None,
+                        badge: art.badge_label(),
+                        unresolved: summary.unresolved_annotation_count,
+                        artifact_id: summary.id.clone(),
+                        title: summary.title.clone(),
                     }
-                    _ => None,
-                },
-                badge: a.badge_label(),
-                unresolved: notes
-                    .iter()
-                    .filter(|n| !n.resolved && n.artifact_id == a.id)
-                    .count(),
-                artifact_id: a.id,
-                title: a.title,
-            })
-            .collect();
+                })
+                .collect();
+        } else {
+            model.artifact_count = catalog.len().max(overview.map_or(0, |ov| ov.total_count));
+            model.artifact_rows = catalog
+                .iter()
+                .take(MAX_ARTIFACT_ROWS)
+                .map(|a| OverviewArtifactRow {
+                    icon: artifact_kind_icon(a.kind, &a.lang),
+                    workspace_path: match &a.origin {
+                        ArtifactOrigin::WorkspaceFile { resource, .. } => {
+                            Some(resource.relative_path.clone())
+                        }
+                        _ => None,
+                    },
+                    badge: a.badge_label(),
+                    unresolved: a.summary_unresolved_annotations(),
+                    artifact_id: a.id.clone(),
+                    title: a.title.clone(),
+                })
+                .collect();
+        }
         model.collect_usage(snap);
         model
     }

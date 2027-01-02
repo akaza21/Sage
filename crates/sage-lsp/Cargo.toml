@@ -33,3 +33,11 @@ tokio.workspace = true
 tracing.workspace = true
 ureq.workspace = true
 url.workspace = true
+
+[features]
+test-support = []
+
+[[test]]
+name = "install_dedup_contracts"
+path = "tests/install_dedup_contracts.rs"
+required-features = ["test-support"]

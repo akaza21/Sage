@@ -68,9 +68,11 @@ pub(super) fn spawn_manager_event_loop(
     );
     let mut rx = mgr.subscribe();
     tokio.spawn(async move {
-        let mut ticker = tokio::time::interval(RSS_REFRESH_INTERVAL);
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
+            if stop.load(Ordering::Acquire) {
+                break;
+            }
+            let has_live = !lock(&snap).live_servers.is_empty();
             tokio::select! {
                 ev = rx.recv() => match ev {
                     Ok(ev) => {
@@ -113,7 +115,13 @@ pub(super) fn spawn_manager_event_loop(
                     }
                     Err(RecvError::Closed) => break,
                 },
-                _ = ticker.tick() => {
+                () = async {
+                    if has_live {
+                        tokio::time::sleep(RSS_REFRESH_INTERVAL).await;
+                    } else {
+                        std::future::pending::<()>().await;
+                    }
+                } => {
                     if stop.load(Ordering::Acquire) {
                         break;
                     }

@@ -26,6 +26,7 @@ sage-gpui-core.workspace = true
 sage-host-protocol.workspace = true
 sage-lsp.workspace = true
 sage-repo-state.workspace = true
+sage-resource-monitor.workspace = true
 sage-ui-model.workspace = true
 sage-workbench-store.workspace = true
 sage-workspace.workspace = true

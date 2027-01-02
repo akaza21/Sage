@@ -1,7 +1,13 @@
+use std::iter::FusedIterator;
+use std::ops::AddAssign;
+
 use crate::codec_json::{JsonValidationError, validate_json_structure_raw};
 use crate::frame::{FRAME_PART_PREFIX, MAX_RPC_FRAME_BYTES, SOCKET_FRAME_PART_BYTES, WireFrame};
 
 pub use crate::codec_json::{MAX_JSON_DEPTH, MAX_JSON_NODES};
+
+/// Maximum idle scratch buffer capacity retained by `FramePartAssembler` after `reset()` (`#1412`).
+pub const ASSEMBLER_RETAIN_CAPACITY_BYTES: usize = 64 * 1024;
 
 pub fn validate_json_structure(bytes: &[u8], max_bytes: usize) -> Result<(), CodecError> {
     validate_json_structure_raw(bytes, max_bytes).map_err(Into::into)
@@ -56,6 +62,22 @@ pub enum CodecError {
     Deserialization { message: String },
     #[error("frame serialization error: {message}")]
     Serialization { message: String },
+}
+
+/// Logical JSON vs framed wire byte accounting for a frame or stream (`#1384`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WireFrameBytes {
+    pub logical: u64,
+    pub framed: u64,
+    pub parts: u32,
+}
+
+impl AddAssign for WireFrameBytes {
+    fn add_assign(&mut self, rhs: Self) {
+        self.logical = self.logical.saturating_add(rhs.logical);
+        self.framed = self.framed.saturating_add(rhs.framed);
+        self.parts = self.parts.saturating_add(rhs.parts);
+    }
 }
 
 pub fn validate_frame_len(len: u32, max_bytes: usize) -> Result<usize, CodecError> {
@@ -113,6 +135,138 @@ pub fn encode_frame(frame: &WireFrame) -> Result<String, CodecError> {
     }
 }
 
+/// Borrowed slice of one wire frame part produced without heap copies (`#1412`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FramePartSlice<'a> {
+    /// `None` for unfragmented single-part frames; `Some([0x1e, b'M' | b'F'])` for multipart frames.
+    pub prefix: Option<[u8; 2]>,
+    /// Valid UTF-8 char-boundary payload slice borrowed directly from the encoded JSON string.
+    pub payload: &'a str,
+}
+
+impl<'a> FramePartSlice<'a> {
+    pub const fn wire_len(&self) -> usize {
+        let prefix_len = match self.prefix {
+            Some(_) => 2,
+            None => 0,
+        };
+        prefix_len + self.payload.len()
+    }
+
+    pub const fn is_final(&self) -> bool {
+        match self.prefix {
+            None | Some([_, b'F']) => true,
+            Some(_) => false,
+        }
+    }
+
+    /// Builds a stack-allocated length-prefixed header (`4` bytes single-part, `6` bytes multipart)
+    /// for zero-copy vectored writes on SSH/IPC transports (`#1412`).
+    pub fn length_prefixed_header(&self) -> Result<([u8; 6], usize), CodecError> {
+        let wire_len = self.wire_len();
+        let len = u32::try_from(wire_len).map_err(|_| CodecError::FrameTooLarge {
+            len: wire_len,
+            max_bytes: u32::MAX as usize,
+        })?;
+        let mut header = [0u8; 6];
+        header[..4].copy_from_slice(&len.to_be_bytes());
+        if let Some(prefix) = self.prefix {
+            header[4] = prefix[0];
+            header[5] = prefix[1];
+            Ok((header, 6))
+        } else {
+            Ok((header, 4))
+        }
+    }
+}
+
+/// Zero-copy iterator yielding UTF-8-aligned `FramePartSlice` chunks from an encoded JSON frame (`#1412`).
+#[derive(Debug, Clone, Copy)]
+pub struct FrameParts<'a> {
+    json: &'a str,
+    part_bytes: usize,
+    offset: usize,
+    single_part: bool,
+    done: bool,
+}
+
+impl<'a> FrameParts<'a> {
+    /// Computes logical vs framed byte totals across all remaining parts without heap allocation (`#1384`).
+    pub fn measure_wire_bytes(self, per_part_overhead: u64) -> WireFrameBytes {
+        let mut stats = WireFrameBytes::default();
+        for part in self {
+            stats.logical = stats.logical.saturating_add(part.payload.len() as u64);
+            stats.framed = stats
+                .framed
+                .saturating_add(per_part_overhead.saturating_add(part.wire_len() as u64));
+            stats.parts = stats.parts.saturating_add(1);
+        }
+        stats
+    }
+}
+
+impl<'a> Iterator for FrameParts<'a> {
+    type Item = FramePartSlice<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.done {
+            return None;
+        }
+        if self.single_part {
+            self.done = true;
+            return Some(FramePartSlice {
+                prefix: None,
+                payload: self.json,
+            });
+        }
+        let max_payload = self.part_bytes - 2;
+        let remaining = self.json.len() - self.offset;
+        let end = if remaining <= max_payload {
+            self.json.len()
+        } else {
+            let mut candidate = self.offset + max_payload;
+            while candidate > self.offset && !self.json.is_char_boundary(candidate) {
+                candidate -= 1;
+            }
+            candidate
+        };
+        let is_final = end == self.json.len();
+        let payload = &self.json[self.offset..end];
+        self.offset = end;
+        if is_final {
+            self.done = true;
+        }
+        Some(FramePartSlice {
+            prefix: Some([FRAME_PART_PREFIX, if is_final { b'F' } else { b'M' }]),
+            payload,
+        })
+    }
+}
+
+impl FusedIterator for FrameParts<'_> {}
+
+/// Streams UTF-8-aligned frame parts borrowing directly from `json` without copying (`#1412`).
+pub fn iter_frame_parts(json: &str, part_bytes: usize) -> Result<FrameParts<'_>, CodecError> {
+    if json.is_empty() {
+        return Err(CodecError::EmptyFrame);
+    }
+    if part_bytes < 6 {
+        return Err(CodecError::InvalidFramePart);
+    }
+    Ok(FrameParts {
+        json,
+        part_bytes,
+        offset: 0,
+        single_part: json.len() <= part_bytes,
+        done: false,
+    })
+}
+
+/// Streams UTF-8-aligned frame parts using `SOCKET_FRAME_PART_BYTES` (`48 KiB`, `#1412`).
+pub fn iter_socket_frame_parts(json: &str) -> Result<FrameParts<'_>, CodecError> {
+    iter_frame_parts(json, SOCKET_FRAME_PART_BYTES)
+}
+
 pub fn split_frame_parts(json: &str) -> Result<Vec<Vec<u8>>, CodecError> {
     split_frame_parts_with_limit(json, SOCKET_FRAME_PART_BYTES)
 }
@@ -121,39 +275,14 @@ pub fn split_frame_parts_with_limit(
     json: &str,
     part_bytes: usize,
 ) -> Result<Vec<Vec<u8>>, CodecError> {
-    if json.is_empty() {
-        return Err(CodecError::EmptyFrame);
-    }
-    if part_bytes < 6 {
-        return Err(CodecError::InvalidFramePart);
-    }
-    if json.len() <= part_bytes {
-        return Ok(vec![json.as_bytes().to_vec()]);
-    }
-    let max_payload = part_bytes - 2;
     let mut parts = Vec::new();
-    let mut offset = 0;
-    while offset < json.len() {
-        let remaining = json.len() - offset;
-        let end = if remaining <= max_payload {
-            json.len()
-        } else {
-            let mut candidate = offset + max_payload;
-            while candidate > offset && !json.is_char_boundary(candidate) {
-                candidate -= 1;
-            }
-            if candidate == offset {
-                return Err(CodecError::InvalidUtf8);
-            }
-            candidate
-        };
-        let is_final = end == json.len();
-        let mut part = Vec::with_capacity(2 + (end - offset));
-        part.push(FRAME_PART_PREFIX);
-        part.push(if is_final { b'F' } else { b'M' });
-        part.extend_from_slice(&json.as_bytes()[offset..end]);
-        parts.push(part);
-        offset = end;
+    for part in iter_frame_parts(json, part_bytes)? {
+        let mut buf = Vec::with_capacity(part.wire_len());
+        if let Some(prefix) = part.prefix {
+            buf.extend_from_slice(&prefix);
+        }
+        buf.extend_from_slice(part.payload.as_bytes());
+        parts.push(buf);
     }
     Ok(parts)
 }
@@ -163,6 +292,9 @@ pub struct FramePartAssembler {
     in_progress: bool,
     buffer: Vec<u8>,
     received_bytes: u64,
+    current_framed: u64,
+    current_parts: u32,
+    received_stats: WireFrameBytes,
 }
 
 impl Default for FramePartAssembler {
@@ -178,11 +310,26 @@ impl FramePartAssembler {
             in_progress: false,
             buffer: Vec::new(),
             received_bytes: 0,
+            current_framed: 0,
+            current_parts: 0,
+            received_stats: WireFrameBytes {
+                logical: 0,
+                framed: 0,
+                parts: 0,
+            },
         }
     }
 
     pub fn take_received_bytes(&mut self) -> u64 {
         std::mem::take(&mut self.received_bytes)
+    }
+
+    pub fn take_received_stats(&mut self) -> WireFrameBytes {
+        std::mem::take(&mut self.received_stats)
+    }
+
+    pub fn buffer_capacity(&self) -> usize {
+        self.buffer.capacity()
     }
 
     pub fn is_in_progress(&self) -> bool {
@@ -191,10 +338,26 @@ impl FramePartAssembler {
 
     pub fn reset(&mut self) {
         self.in_progress = false;
-        self.buffer.clear();
+        self.current_framed = 0;
+        self.current_parts = 0;
+        if self.buffer.capacity() > ASSEMBLER_RETAIN_CAPACITY_BYTES {
+            self.buffer = Vec::new();
+        } else {
+            self.buffer.clear();
+        }
     }
 
     pub fn push_part(&mut self, part: &[u8]) -> Result<Option<Vec<u8>>, CodecError> {
+        self.push_part_measured(part, 0)
+            .map(|completed| completed.map(|(bytes, _)| bytes))
+    }
+
+    /// Pushes one transport part while recording logical vs framed wire bytes (`#1384`, `#1412`).
+    pub fn push_part_measured(
+        &mut self,
+        part: &[u8],
+        framing_overhead: u64,
+    ) -> Result<Option<(Vec<u8>, WireFrameBytes)>, CodecError> {
         self.received_bytes += part.len() as u64;
         if part.is_empty() {
             self.reset();
@@ -219,6 +382,10 @@ impl FramePartAssembler {
                     max_bytes: self.max_bytes,
                 });
             }
+            self.current_framed = self
+                .current_framed
+                .saturating_add(framing_overhead.saturating_add(part.len() as u64));
+            self.current_parts = self.current_parts.saturating_add(1);
             match tag {
                 b'M' => {
                     self.in_progress = true;
@@ -228,8 +395,16 @@ impl FramePartAssembler {
                 b'F' => {
                     self.buffer.extend_from_slice(payload);
                     let completed = std::mem::take(&mut self.buffer);
+                    let stats = WireFrameBytes {
+                        logical: completed.len() as u64,
+                        framed: self.current_framed,
+                        parts: self.current_parts,
+                    };
                     self.in_progress = false;
-                    Ok(Some(completed))
+                    self.current_framed = 0;
+                    self.current_parts = 0;
+                    self.received_stats += stats;
+                    Ok(Some((completed, stats)))
                 }
                 _ => {
                     self.reset();
@@ -242,12 +417,19 @@ impl FramePartAssembler {
                 return Err(CodecError::InvalidFramePart);
             }
             if part.len() > self.max_bytes {
+                self.reset();
                 return Err(CodecError::FrameTooLarge {
                     len: part.len(),
                     max_bytes: self.max_bytes,
                 });
             }
-            Ok(Some(part.to_vec()))
+            let stats = WireFrameBytes {
+                logical: part.len() as u64,
+                framed: framing_overhead.saturating_add(part.len() as u64),
+                parts: 1,
+            };
+            self.received_stats += stats;
+            Ok(Some((part.to_vec(), stats)))
         }
     }
 }

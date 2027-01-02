@@ -194,11 +194,8 @@ pub fn handle_window_should_close(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    let runtime = state.read(cx).runtime.clone();
-    matches!(
-        close(state, false, false, false, window, cx),
-        CloseAction::QuitNow
-    ) && runtime.connected_remote_host_ids().is_empty()
+    let _ = close(state, false, false, false, window, cx);
+    false
 }
 
 /// Handles explicit quit requests (`Ctrl+Q` / tray `"Quit Sage"`).

@@ -1,4 +1,7 @@
-//! Bounded off-thread cache for the active `WorkspaceFile` preview + shared image bitmap copy.
+//! Bounded off-thread cancellable cache for the active `WorkspaceFile` preview + bitmap copy (`#1419`).
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{
     AnyElement, AppContext as _, ClipboardItem, Context, IntoElement as _, ParentElement as _,
@@ -9,6 +12,7 @@ use sage_core::artifacts::{
     ARTIFACT_MEDIA_MANIFEST_VERSION, ArtifactMediaManifest, ArtifactMediaSource, mime_for_media_ext,
 };
 use sage_domain::resource::ResourceRef;
+use sage_host_protocol::id::HostId;
 
 use super::artifact_model::{ArtifactOrigin, is_media, workspace_file_has_preview};
 use super::artifacts::ChatArtifact;
@@ -18,7 +22,7 @@ use sage_gpui_core::theme::SagePalette;
 use sage_gpui_core::ui::{copy_and_toast, outlined_button, toast, words};
 use sage_gpui_diagrams::mermaid::viewers::load_media_image_raw;
 
-type PreviewKey = (String, String, u64);
+type PreviewKey = (HostId, String, String, u64);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum WorkspacePreviewStatus {
@@ -31,23 +35,47 @@ pub(super) enum WorkspacePreviewStatus {
 pub(super) struct WorkspacePreviewCache {
     cached: Option<(PreviewKey, Result<String, String>)>,
     requested: Option<PreviewKey>,
+    cancel: Option<Arc<AtomicBool>>,
     task: Option<Task<()>>,
+}
+
+impl Drop for WorkspacePreviewCache {
+    fn drop(&mut self) {
+        if let Some(cancel) = self.cancel.take() {
+            cancel.store(true, Ordering::Release);
+        }
+    }
 }
 
 impl WorkspacePreviewCache {
     pub(super) fn clear(&mut self) {
+        if let Some(cancel) = self.cancel.take() {
+            cancel.store(true, Ordering::Release);
+        }
         (self.cached, self.requested, self.task) = (None, None, None);
     }
 
-    pub(super) fn get(&self, res: &ResourceRef, rev: u64) -> Option<&Result<String, String>> {
+    pub(super) fn get(
+        &self,
+        host: HostId,
+        res: &ResourceRef,
+        rev: u64,
+    ) -> Option<&Result<String, String>> {
         self.cached
             .as_ref()
-            .filter(|((r, p, v), _)| *v == rev && r == &res.root_id && p == &res.relative_path)
+            .filter(|((h, r, p, v), _)| {
+                *h == host && *v == rev && r == &res.root_id && p == &res.relative_path
+            })
             .map(|(_, entry)| entry)
     }
 
-    pub(super) fn status(&self, res: &ResourceRef, rev: u64) -> WorkspacePreviewStatus {
-        match self.get(res, rev) {
+    pub(super) fn status(
+        &self,
+        host: HostId,
+        res: &ResourceRef,
+        rev: u64,
+    ) -> WorkspacePreviewStatus {
+        match self.get(host, res, rev) {
             Some(Ok(_)) => WorkspacePreviewStatus::Ready,
             Some(Err(err)) => WorkspacePreviewStatus::Failed(err.clone()),
             None => WorkspacePreviewStatus::Loading,
@@ -67,8 +95,11 @@ pub(super) fn render_workspace_preview_fallback(
     if is_media(sel.kind) || !workspace_file_has_preview(sel.kind) {
         return None;
     }
-    let rev = pane.state.read(cx).git_revision;
-    match pane.workspace_previews.status(resource, rev) {
+    let (host, rev) = {
+        let s = pane.state.read(cx);
+        (s.active_host_id(), s.git_revision)
+    };
+    match pane.workspace_previews.status(host, resource, rev) {
         WorkspacePreviewStatus::Ready => None,
         WorkspacePreviewStatus::Loading => Some(
             v_flex()
@@ -145,30 +176,36 @@ impl AgentRightPane {
         if is_media(art.kind) || !workspace_file_has_preview(art.kind) {
             return;
         }
-        let (pid, rev, rt) = {
+        let (host, pid, rev, rt) = {
             let s = self.state.read(cx);
             let Some(pid) = s.active_project.as_ref().map(|p| p.id.clone()) else {
                 return;
             };
-            (pid, s.git_revision, s.runtime.clone())
+            (s.active_host_id(), pid, s.git_revision, s.runtime.clone())
         };
         let key = (
+            host,
             resource.root_id.clone(),
             resource.relative_path.clone(),
             rev,
         );
-        if self.workspace_previews.get(resource, rev).is_some()
+        if self.workspace_previews.get(host, resource, rev).is_some()
             || self.workspace_previews.requested.as_ref() == Some(&key)
         {
             return;
         }
+        if let Some(prev) = self.workspace_previews.cancel.take() {
+            prev.store(true, Ordering::Release);
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.workspace_previews.cancel = Some(Arc::clone(&cancel));
         self.workspace_previews.requested = Some(key.clone());
         let res = resource.clone();
         self.workspace_previews.task = Some(cx.spawn(async move |this, cx| {
             let loaded = cx
                 .background_spawn(async move {
-                    let (bytes, _, is_text) = rt
-                        .read_workspace_preview_all(&pid, &res)
+                    let (bytes, _, is_text, _) = rt
+                        .read_workspace_preview_all_cancellable(&pid, &res, &cancel)
                         .map_err(|e| e.public_message())?;
                     if !is_text {
                         return Err("Binary file cannot be rendered as text preview.".into());
@@ -178,10 +215,12 @@ impl AgentRightPane {
                 })
                 .await;
             let _ = this.update(cx, |pane, cx| {
-                pane.workspace_previews.task = None;
-                if pane.workspace_previews.requested.as_ref() == Some(&key) {
-                    pane.workspace_previews.requested = None;
+                if pane.workspace_previews.requested.as_ref() != Some(&key) {
+                    return;
                 }
+                pane.workspace_previews.task = None;
+                pane.workspace_previews.cancel = None;
+                pane.workspace_previews.requested = None;
                 pane.workspace_previews.cached = Some((key, loaded));
                 cx.notify();
             });
@@ -208,9 +247,9 @@ impl AgentRightPane {
             cx.update(|cx| match loaded {
                 Some((img, _, _)) => {
                     cx.write_to_clipboard(ClipboardItem::new_image(&img));
-                    toast(&state, "Copied image to clipboard.", false, cx);
+                    toast(&state, "Copied image to clipboard", false, cx);
                 }
-                None => copy_and_toast(&state, content, "Copied artifact to clipboard.", cx),
+                None => copy_and_toast(&state, content, "Copied image reference", cx),
             });
         })
         .detach();

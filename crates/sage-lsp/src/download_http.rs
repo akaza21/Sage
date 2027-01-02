@@ -44,10 +44,49 @@ pub struct LspDownloadProgress {
     pub message: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct LspDownloadPolicy {
+    loopback_http_port: Option<u16>,
+}
+
+impl LspDownloadPolicy {
+    pub const fn production() -> Self {
+        Self {
+            loopback_http_port: None,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub const fn for_loopback_test(port: u16) -> Self {
+        Self {
+            loopback_http_port: Some(port),
+        }
+    }
+}
+
 pub fn validate_download_url(raw: &str) -> Result<url::Url> {
+    validate_download_url_with_policy(raw, LspDownloadPolicy::production())
+}
+
+pub(crate) fn validate_download_url_with_policy(
+    raw: &str,
+    policy: LspDownloadPolicy,
+) -> Result<url::Url> {
     let parsed = url::Url::parse(raw).map_err(|e| LspError::DisallowedUrl {
         reason: format!("invalid URL: {e}"),
     })?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(LspError::DisallowedUrl {
+            reason: "URL with embedded credentials rejected".to_owned(),
+        });
+    }
+    if let Some(port) = policy.loopback_http_port
+        && parsed.scheme() == "http"
+        && parsed.host_str() == Some("127.0.0.1")
+        && parsed.port() == Some(port)
+    {
+        return Ok(parsed);
+    }
     if parsed.scheme() != "https" {
         return Err(LspError::DisallowedUrl {
             reason: format!("non-HTTPS scheme '{}' rejected", parsed.scheme()),
@@ -69,6 +108,20 @@ pub(crate) fn open_allowlisted_stream(
     cancel: &Arc<AtomicBool>,
     overall_timeout: Duration,
 ) -> Result<(ureq::http::Response<ureq::Body>, String)> {
+    open_allowlisted_stream_with_policy(
+        initial_url,
+        cancel,
+        overall_timeout,
+        LspDownloadPolicy::production(),
+    )
+}
+
+pub(crate) fn open_allowlisted_stream_with_policy(
+    initial_url: &str,
+    cancel: &Arc<AtomicBool>,
+    overall_timeout: Duration,
+    policy: LspDownloadPolicy,
+) -> Result<(ureq::http::Response<ureq::Body>, String)> {
     if cancel.load(Ordering::Acquire) {
         return Err(LspError::DownloadCancelled);
     }
@@ -87,7 +140,7 @@ pub(crate) fn open_allowlisted_stream(
         if cancel.load(Ordering::Acquire) {
             return Err(LspError::DownloadCancelled);
         }
-        let base = validate_download_url(&current)?;
+        let base = validate_download_url_with_policy(&current, policy)?;
         let request = agent.get(&current).header("User-Agent", "Sage-LSP/1.0");
         let resp = answer_unless_cancelled(cancel, move || request.call())?
             .map_err(|e| dl_err(format!("request failed: {e}")))?;

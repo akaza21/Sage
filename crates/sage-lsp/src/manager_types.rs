@@ -10,7 +10,8 @@ use serde_json::Value;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 use tokio::sync::{Mutex as AsyncMutex, broadcast};
 
-use crate::catalog::{LspPaths, ServerId};
+use crate::catalog::ServerId;
+use crate::catalog_paths::LspPaths;
 use crate::client::LspClient;
 use crate::diagnostics::{DiagnosticSource, DiagnosticsStore};
 use crate::lint::LintRunner;
@@ -68,6 +69,7 @@ pub(crate) async fn finish_stopped_entry(
     events_tx: &broadcast::Sender<LspEvent>,
 ) {
     entry.crash_watcher.abort();
+    let _ = (&mut entry.crash_watcher).await;
     entry.diag_forwarder.abort();
     let _ = (&mut entry.diag_forwarder).await;
     let superseded = {
@@ -95,6 +97,7 @@ pub(crate) async fn finish_crashed_entry(
 ) {
     if abort_watcher {
         entry.crash_watcher.abort();
+        let _ = (&mut entry.crash_watcher).await;
     }
     entry.diag_forwarder.abort();
     let _ = (&mut entry.diag_forwarder).await;
@@ -206,6 +209,51 @@ pub struct DocumentChange {
     pub full_text: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncrementalEdit {
+    pub range: Range,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DocumentChangeBatch {
+    pub incremental_edits: Vec<IncrementalEdit>,
+    pub full_text: Option<String>,
+}
+
+impl DocumentChangeBatch {
+    pub fn incremental(edits: Vec<IncrementalEdit>) -> Self {
+        Self {
+            incremental_edits: edits,
+            full_text: None,
+        }
+    }
+
+    pub fn full(text: String) -> Self {
+        Self {
+            incremental_edits: Vec::new(),
+            full_text: Some(text),
+        }
+    }
+
+    pub fn incremental_with_fallback(
+        edits: Vec<IncrementalEdit>,
+        full_text: Option<String>,
+    ) -> Self {
+        Self {
+            incremental_edits: edits,
+            full_text,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ServerSyncInfo {
+    pub sync_kind: TextDocumentSyncKind,
+    pub supports_did_save: bool,
+    pub save_include_text: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct LiveServerInfo {
     pub key: ServerKey,
@@ -213,6 +261,8 @@ pub struct LiveServerInfo {
     pub rss_bytes: Option<u64>,
     pub open_documents: usize,
     pub sync_kind: TextDocumentSyncKind,
+    pub supports_did_save: bool,
+    pub save_include_text: bool,
 }
 
 #[derive(Debug, Clone)]

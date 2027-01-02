@@ -15,7 +15,9 @@ pub use mcp::{
 };
 pub use sanitize::validate_artifact_payload;
 pub use store_port::{ActiveTurnResolver, ProjectRootsResolver, StoreArtifactsPort};
-pub use transport::{ArtifactsMcpTcpHost, run_artifacts_mcp_bridge_if_requested};
+pub use transport::{
+    ArtifactsMcpStopHandle, ArtifactsMcpTcpHost, run_artifacts_mcp_bridge_if_requested,
+};
 
 pub const ARTIFACTS_MCP_SERVER_NAME: &str = sage_acp_core::ARTIFACTS_MCP_SERVER_NAME;
 pub const ARTIFACTS_MCP_BRIDGE_ARG: &str = "--artifacts-mcp-bridge";

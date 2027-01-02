@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use gpui::{AppContext as _, AsyncApp, Image, ImageFormat, RenderImage, SvgRenderer};
@@ -20,6 +20,33 @@ use super::viewport_raster::{resolve_parsed_tree, text_and_hit_bytes};
 use super::{MermaidError, RenderedDiagram};
 
 const VIEWPORT_CONTINUOUS_DEBOUNCE_MS: u64 = 90;
+
+static QUEUED_RASTER_BUFFER_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+pub fn queued_raster_buffer_bytes() -> usize {
+    QUEUED_RASTER_BUFFER_BYTES.load(Ordering::Acquire)
+}
+
+struct QueuedBufferGuard {
+    bytes: usize,
+}
+
+impl QueuedBufferGuard {
+    fn reserve(bytes: usize) -> Self {
+        if bytes > 0 {
+            QUEUED_RASTER_BUFFER_BYTES.fetch_add(bytes, Ordering::AcqRel);
+        }
+        Self { bytes }
+    }
+}
+
+impl Drop for QueuedBufferGuard {
+    fn drop(&mut self) {
+        if self.bytes > 0 {
+            QUEUED_RASTER_BUFFER_BYTES.fetch_sub(self.bytes, Ordering::AcqRel);
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ViewportKey {
@@ -81,6 +108,67 @@ impl CachedDiagram {
     }
 }
 
+pub fn rasterize_diagram_for_viewport_cancellable(
+    src: &str,
+    raw: bool,
+    dark: bool,
+    spec: ViewportRasterSpec,
+    renderer: &SvgRenderer,
+    is_current: &(impl Fn() -> bool + Sync),
+) -> Result<Option<CachedDiagram>, MermaidError> {
+    if !is_current() {
+        return Ok(None);
+    }
+    let (tree, plan, drawn, text_overlay) = resolve_parsed_tree(src, raw, dark, spec, renderer)?;
+    if !is_current() {
+        return Ok(None);
+    }
+    let size = (plan.px_w, plan.px_h);
+    let base_pixels = usize::try_from(size.0)
+        .ok()
+        .zip(usize::try_from(size.1).ok())
+        .and_then(|(w, h)| w.checked_mul(h)?.checked_mul(4))
+        .unwrap_or(0);
+    let scratch_bytes = if plan.supersample_2x {
+        base_pixels.saturating_mul(5)
+    } else {
+        base_pixels
+    };
+    let _guard = QueuedBufferGuard::reserve(scratch_bytes);
+    let smoothed = if plan.supersample_2x {
+        let twice = render_parsed_locked(&tree, (size.0 * 2, size.1 * 2), renderer)
+            .map_err(MermaidError::Raster)?;
+        if !is_current() {
+            return Ok(None);
+        }
+        let down = twice
+            .as_bytes(0)
+            .and_then(|bgra| downsample_bgra_2x(bgra, size.0 as usize, size.1 as usize));
+        if !is_current() {
+            return Ok(None);
+        }
+        down.and_then(|bgra| bgra_to_render_image(size, &bgra, renderer.clone()))
+    } else {
+        None
+    };
+    if !is_current() {
+        return Ok(None);
+    }
+    let image = match smoothed {
+        Some(image) => image,
+        None => render_parsed_locked(&tree, size, renderer).map_err(MermaidError::Raster)?,
+    };
+    if !is_current() {
+        return Ok(None);
+    }
+    Ok(Some(CachedDiagram::new(
+        image,
+        &drawn,
+        plan.crop,
+        text_overlay,
+    )))
+}
+
 pub fn rasterize_diagram_for_viewport(
     src: &str,
     raw: bool,
@@ -88,23 +176,8 @@ pub fn rasterize_diagram_for_viewport(
     spec: ViewportRasterSpec,
     renderer: &SvgRenderer,
 ) -> Result<CachedDiagram, MermaidError> {
-    let (tree, plan, drawn, text_overlay) = resolve_parsed_tree(src, raw, dark, spec, renderer)?;
-    let size = (plan.px_w, plan.px_h);
-    let smoothed = if plan.supersample_2x {
-        let twice = render_parsed_locked(&tree, (size.0 * 2, size.1 * 2), renderer)
-            .map_err(MermaidError::Raster)?;
-        twice
-            .as_bytes(0)
-            .and_then(|bgra| downsample_bgra_2x(bgra, size.0 as usize, size.1 as usize))
-            .and_then(|bgra| bgra_to_render_image(size, &bgra, renderer.clone()))
-    } else {
-        None
-    };
-    let image = match smoothed {
-        Some(image) => image,
-        None => render_parsed_locked(&tree, size, renderer).map_err(MermaidError::Raster)?,
-    };
-    Ok(CachedDiagram::new(image, &drawn, plan.crop, text_overlay))
+    rasterize_diagram_for_viewport_cancellable(src, raw, dark, spec, renderer, &|| true)?
+        .ok_or_else(|| MermaidError::Raster("diagram raster cancelled".to_owned()))
 }
 
 pub struct ViewportDrawing {
@@ -117,7 +190,7 @@ pub struct ViewportDrawing {
 }
 
 impl ViewportDrawing {
-    fn is_current(&self) -> bool {
+    pub(super) fn is_current(&self) -> bool {
         self.live_generation.load(Ordering::Acquire) == self.generation
     }
 
@@ -126,16 +199,25 @@ impl ViewportDrawing {
             let wait = Duration::from_millis(VIEWPORT_CONTINUOUS_DEBOUNCE_MS);
             cx.background_executor().timer(wait).await;
         }
+        if !self.is_current() {
+            return None;
+        }
         let renderer = cx.update(|cx| cx.svg_renderer());
         let (drawing, drawn) = cx
             .background_spawn(async move {
                 let (raw, dark, spec) = (self.id.raw, self.id.dark, self.spec);
-                let drawn = self.is_current().then(|| {
-                    rasterize_diagram_for_viewport(&self.source, raw, dark, spec, &renderer)
-                        .inspect_err(|err| tracing::debug!(error = %err, "diagram raster failed"))
-                        .ok()
-                });
-                (self, drawn.flatten())
+                let drawn = rasterize_diagram_for_viewport_cancellable(
+                    &self.source,
+                    raw,
+                    dark,
+                    spec,
+                    &renderer,
+                    &|| self.is_current(),
+                )
+                .inspect_err(|err| tracing::debug!(error = %err, "diagram raster failed"))
+                .ok()
+                .flatten();
+                (self, drawn)
             })
             .await;
         drawn.filter(|_| drawing.is_current())

@@ -1,6 +1,11 @@
-use std::{io::Read, ops::Range};
+//! Cooperative, chunked file scanning with per-worker `ScanScratch` reuse
+//! and zero-clone slice decoding (`#1407`).
 
-use crate::{Workspace, content_fingerprint, decode_text, text_encoding::is_utf16, without_bom};
+use std::io::Read;
+
+use crate::{
+    Workspace, content_fingerprint, decode_text_slice, text_encoding::is_utf16, without_bom,
+};
 use sage_domain::resource::ResourceRef;
 
 use super::{
@@ -8,11 +13,35 @@ use super::{
     contained_file::{ContainedFile, open_contained_file},
     engine::{SearchBudget, SearchEngine},
     literal_match::LiteralQuery,
+    preview::{LineMatches, one_based},
     types::{SearchLimitReason, WorkspaceSearchMatch},
 };
 
 /// A NUL byte within this leading window marks a File as binary, matching Git.
 pub(super) const BINARY_SNIFF_BYTES: u64 = 8_192;
+const READ_CHUNK_BYTES: usize = 64 * 1024;
+const MAX_RETAINED_SCRATCH_BYTES: usize = 256 * 1024;
+const MATCH_CANCEL_CHECK_LINES: usize = 256;
+
+/// Reusable per-worker byte buffer bounded to `MAX_RETAINED_SCRATCH_BYTES`
+/// between files so parallel workers avoid per-file allocations and never
+/// permanently retain multi-megabyte buffers.
+pub(super) struct ScanScratch {
+    bytes: Vec<u8>,
+}
+
+impl ScanScratch {
+    pub(super) fn new() -> Self {
+        Self { bytes: Vec::new() }
+    }
+
+    fn reset(&mut self) {
+        self.bytes.clear();
+        if self.bytes.capacity() > MAX_RETAINED_SCRATCH_BYTES {
+            self.bytes = Vec::with_capacity(MAX_RETAINED_SCRATCH_BYTES);
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct ScanQuery<'a> {
@@ -23,6 +52,7 @@ pub(super) struct ScanQuery<'a> {
 /// Depends on nothing but the File, so it can run ahead on another thread;
 /// `apply_scan` then charges it to the budget in walk order.
 pub(super) enum FileScan {
+    Cancelled,
     Unopened,
     Opened(FileBody),
 }
@@ -70,6 +100,10 @@ impl FileBody {
 impl SearchEngine {
     /// `bytes_left` lets a scan that runs in walk order skip a read the
     /// budget would refuse; a scan run ahead passes `u64::MAX`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "scan_file threads worker scratch buffer alongside dir handle, path, query, and byte budget"
+    )]
     pub(super) fn scan_file(
         &self,
         workspace: &Workspace,
@@ -78,7 +112,11 @@ impl SearchEngine {
         name: &str,
         query: ScanQuery<'_>,
         bytes_left: u64,
+        scratch: &mut ScanScratch,
     ) -> FileScan {
+        if self.control.is_cancelled() {
+            return FileScan::Cancelled;
+        }
         let resource = workspace.resource_unchecked(relative_path);
         let contained = match dir {
             Some(dir) => dir.open_file(name),
@@ -88,26 +126,37 @@ impl SearchEngine {
             Ok(contained) => contained,
             Err(_) => return FileScan::Unopened,
         };
+        self.control.note_file_opened();
         if byte_len > self.limits.max_file_bytes {
             return FileScan::Opened(FileBody::NotReadTooLarge);
         }
         if byte_len > bytes_left {
             return FileScan::Opened(FileBody::NotReadBudget);
         }
+        if self.control.is_cancelled() {
+            return FileScan::Cancelled;
+        }
+
         let sniff_cap = BINARY_SNIFF_BYTES.min(byte_len) as usize;
         let mut head_buf = [0_u8; BINARY_SNIFF_BYTES as usize];
         let mut head_len = 0_usize;
         let mut file = file.take(byte_len);
         while head_len < sniff_cap {
+            if self.control.is_cancelled() {
+                return FileScan::Cancelled;
+            }
             match file.read(&mut head_buf[head_len..sniff_cap]) {
                 Ok(0) => break,
-                Ok(n) => head_len += n,
+                Ok(n) => {
+                    head_len += n;
+                    self.control.note_bytes_read(n as u64);
+                }
                 Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(_) => return FileScan::Opened(FileBody::Unreadable),
             }
         }
-        // Sniff the head before allocating `Vec::with_capacity(byte_len)`, and
-        // never charge binary files against the text search budget.
+        // Sniff the head before growing `scratch`, and never charge binary
+        // files against the text search budget.
         let head = &head_buf[..head_len];
         if head.contains(&0) && !is_utf16(head) {
             return FileScan::Opened(FileBody::Read {
@@ -115,25 +164,65 @@ impl SearchEngine {
                 text: TextScan::Binary,
             });
         }
-        let mut bytes = Vec::with_capacity(byte_len as usize);
-        bytes.extend_from_slice(&head_buf[..head_len]);
-        if (head_len as u64) < byte_len && file.read_to_end(&mut bytes).is_err() {
-            return FileScan::Opened(FileBody::Unreadable);
+
+        scratch.reset();
+        scratch.bytes.extend_from_slice(head);
+        while (scratch.bytes.len() as u64) < byte_len {
+            if self.control.is_cancelled() {
+                scratch.reset();
+                return FileScan::Cancelled;
+            }
+            let remaining = (byte_len - scratch.bytes.len() as u64) as usize;
+            let want = remaining.min(READ_CHUNK_BYTES);
+            let start = scratch.bytes.len();
+            scratch.bytes.resize(start + want, 0);
+            match file.read(&mut scratch.bytes[start..start + want]) {
+                Ok(0) => {
+                    scratch.bytes.truncate(start);
+                    break;
+                }
+                Ok(n) => {
+                    scratch.bytes.truncate(start + n);
+                    self.control.note_bytes_read(n as u64);
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {
+                    scratch.bytes.truncate(start);
+                }
+                Err(_) => {
+                    scratch.reset();
+                    return FileScan::Opened(FileBody::Unreadable);
+                }
+            }
         }
-        let matches_in =
-            |content: &str| TextScan::Text(self.collect_matches(resource, content, &bytes, query));
-        let text = match std::str::from_utf8(&bytes) {
-            Ok(content) => matches_in(content),
-            Err(_) => match decode_text(bytes.clone()) {
-                Ok((content, _)) => matches_in(&content),
-                Err(_) if is_utf16(&bytes) => TextScan::Binary,
+        if self.control.is_cancelled() {
+            scratch.reset();
+            return FileScan::Cancelled;
+        }
+
+        let bytes = &scratch.bytes;
+        let text = match std::str::from_utf8(bytes) {
+            Ok(content) => match self.collect_matches(resource, content, bytes, query) {
+                Some(found) => TextScan::Text(found),
+                None => {
+                    scratch.reset();
+                    return FileScan::Cancelled;
+                }
+            },
+            Err(_) => match decode_text_slice(bytes) {
+                Ok((content, _)) => match self.collect_matches(resource, &content, bytes, query) {
+                    Some(found) => TextScan::Text(found),
+                    None => {
+                        scratch.reset();
+                        return FileScan::Cancelled;
+                    }
+                },
+                Err(_) if is_utf16(bytes) => TextScan::Binary,
                 Err(_) => TextScan::NotDecoded,
             },
         };
-        FileScan::Opened(FileBody::Read {
-            len: bytes.len() as u64,
-            text,
-        })
+        let len = bytes.len() as u64;
+        scratch.reset();
+        FileScan::Opened(FileBody::Read { len, text })
     }
 
     pub(super) fn apply_scan(
@@ -142,9 +231,16 @@ impl SearchEngine {
         matches: &mut Vec<WorkspaceSearchMatch>,
         budget: &mut SearchBudget,
     ) {
-        let FileScan::Opened(body) = scan else {
-            budget.truncated = true;
-            return;
+        let body = match scan {
+            FileScan::Cancelled => {
+                budget.truncated = true;
+                return;
+            }
+            FileScan::Unopened => {
+                budget.truncated = true;
+                return;
+            }
+            FileScan::Opened(body) => body,
         };
         let (len, text) = match body {
             FileBody::Read { len, text } => (len, text),
@@ -188,13 +284,16 @@ impl SearchEngine {
         content: &str,
         bytes: &[u8],
         query: ScanQuery<'_>,
-    ) -> Vec<WorkspaceSearchMatch> {
+    ) -> Option<Vec<WorkspaceSearchMatch>> {
         let mut matches = Vec::new();
         let body = without_bom(content);
         if !query.literal.file_may_match(body) {
-            return matches;
+            return Some(matches);
         }
         for (line_index, raw_line) in body.split('\n').enumerate() {
+            if line_index % MATCH_CANCEL_CHECK_LINES == 0 && self.control.is_cancelled() {
+                return None;
+            }
             let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
             let mut found = LineMatches::new(line, self.limits.max_preview_chars);
             query
@@ -207,8 +306,11 @@ impl SearchEngine {
                 break;
             }
         }
+        if self.control.is_cancelled() {
+            return None;
+        }
         stamp_fingerprint(&mut matches, bytes);
-        matches
+        Some(matches)
     }
 }
 
@@ -220,136 +322,4 @@ fn stamp_fingerprint(matches: &mut [WorkspaceSearchMatch], bytes: &[u8]) {
     for found in matches {
         found.fingerprint.clone_from(&fingerprint);
     }
-}
-
-/// Columns count on from the last match, so a long line costs one pass, not one
-/// per match.
-pub(super) struct LineMatches<'a> {
-    line: &'a str,
-    max_preview_chars: usize,
-    counted_to: usize,
-    column: u32,
-}
-
-impl<'a> LineMatches<'a> {
-    pub(super) fn new(line: &'a str, max_preview_chars: usize) -> Self {
-        Self {
-            line,
-            max_preview_chars,
-            counted_to: 0,
-            column: 1,
-        }
-    }
-
-    /// The 1-based column of the match at byte `start`, which must not be
-    /// before the last one asked for.
-    pub(super) fn column(&mut self, start: usize) -> u32 {
-        let characters = self.line[self.counted_to..start].chars().count();
-        self.column = self
-            .column
-            .saturating_add(u32::try_from(characters).unwrap_or(u32::MAX));
-        self.counted_to = start;
-        self.column
-    }
-
-    pub(super) fn at(
-        &mut self,
-        resource: &ResourceRef,
-        line_number: u32,
-        found: Range<usize>,
-    ) -> WorkspaceSearchMatch {
-        let column_number = self.column(found.start);
-        let (preview, preview_match) =
-            bounded_preview_around(self.line, found, self.max_preview_chars);
-        WorkspaceSearchMatch {
-            resource: resource.clone(),
-            line_number,
-            column_number,
-            preview,
-            preview_match,
-            fingerprint: String::new(),
-        }
-    }
-}
-
-fn bounded_preview_around(
-    line: &str,
-    found: Range<usize>,
-    max_chars: usize,
-) -> (String, Range<usize>) {
-    let from = (line.len() - line.trim_start().len()).min(found.start);
-    let to = line.trim_end().len().max(found.end);
-    let shown = &line[from..to];
-    let found = found.start - from..found.end - from;
-    if shown.len() <= max_chars {
-        return (shown.into(), found);
-    }
-    let window_bytes = 4 * max_chars;
-    let has_more_before = found.start > window_bytes;
-    let has_more_after = shown.len().saturating_sub(found.start) > window_bytes;
-    let win_start = if has_more_before {
-        ceil_char_boundary(shown, found.start - window_bytes)
-    } else {
-        0
-    };
-    let win_end = if has_more_after {
-        floor_char_boundary(shown, found.start + window_bytes)
-    } else {
-        shown.len()
-    };
-    let win = &shown[win_start..win_end];
-    let win_chars = win.chars().count();
-    if !has_more_before && !has_more_after && win_chars <= max_chars {
-        return (win.into(), found);
-    }
-    let match_char = win[..found.start - win_start].chars().count();
-    let start_char = if !has_more_before && match_char.saturating_add(24) < max_chars {
-        0
-    } else {
-        match_char
-            .saturating_sub(max_chars / 2)
-            .min(win_chars.saturating_sub(max_chars.saturating_sub(1)))
-    };
-    let prefix = if has_more_before || start_char > 0 {
-        "…"
-    } else {
-        ""
-    };
-    let budget = max_chars.saturating_sub(prefix.chars().count());
-    let suffix = if has_more_after || start_char.saturating_add(budget) < win_chars {
-        "…"
-    } else {
-        ""
-    };
-    let body_start_in_win = byte_of_char(win, start_char);
-    let body = &win[body_start_in_win..];
-    let body = &body[..byte_of_char(body, budget.saturating_sub(suffix.chars().count()))];
-    let body_start = win_start + body_start_in_win;
-    let in_preview = |byte: usize| prefix.len() + byte.saturating_sub(body_start).min(body.len());
-    (
-        format!("{prefix}{body}{suffix}"),
-        in_preview(found.start)..in_preview(found.end),
-    )
-}
-
-fn ceil_char_boundary(text: &str, index: usize) -> usize {
-    (index.min(text.len())..=text.len())
-        .find(|&candidate| text.is_char_boundary(candidate))
-        .unwrap_or(text.len())
-}
-
-fn floor_char_boundary(text: &str, index: usize) -> usize {
-    (0..=index.min(text.len()))
-        .rfind(|&candidate| text.is_char_boundary(candidate))
-        .unwrap_or(0)
-}
-
-fn byte_of_char(text: &str, index: usize) -> usize {
-    text.char_indices()
-        .nth(index)
-        .map_or(text.len(), |(byte, _)| byte)
-}
-
-pub(super) fn one_based(zero_based: usize) -> u32 {
-    u32::try_from(zero_based.saturating_add(1)).unwrap_or(u32::MAX)
 }

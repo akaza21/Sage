@@ -201,6 +201,20 @@ impl EarlierTurnsState {
         &'a self,
         newest: &'a LoadedChat,
     ) -> Vec<(&'a TurnViewModel, &'a TurnProjection, bool)> {
+        if self.pages.is_empty() {
+            if self.newest_unloaded {
+                return Vec::new();
+            }
+            let mut turns: Vec<_> = newest
+                .view
+                .turns
+                .iter()
+                .zip(newest.page.turns.as_slice())
+                .map(|(vm, turn)| (vm.as_ref(), turn, true))
+                .collect();
+            turns.reverse();
+            return turns;
+        }
         let newest =
             (!self.newest_unloaded).then_some((newest.view.as_ref(), newest.page.as_ref(), true));
         let older = (self.pages.iter()).map(|entry| (&entry.view, &entry.page, false));
@@ -247,14 +261,15 @@ impl ChatPane {
                 }
                 WindowChange::AddedBelow => return,
             };
-            TranscriptScrollOwner::apply_offset(
+            let moved = TranscriptScrollOwner::apply_offset(
                 pane.scope(),
                 &pane.scroll_handle,
                 ScrollWriteKind::WindowingCompensate,
                 next_y,
                 cx,
             );
-            if has_trimmed {
+            if has_trimmed || moved {
+                pane.transcript.update(cx, |_, cx| cx.notify());
                 cx.notify();
             }
         });

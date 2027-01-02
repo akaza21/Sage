@@ -36,16 +36,24 @@ pub fn record_session_notice(
     command: &SessionNoticeCommand,
 ) -> Result<ProjectionRevision, StoreError> {
     let transaction = connection.transaction()?;
-    require_running_epoch(&transaction, &command.owner)?;
+    let published = record_session_notice_in(&transaction, command)?;
+    super::facts::commit(transaction)?;
+    Ok(published)
+}
+
+pub(super) fn record_session_notice_in(
+    transaction: &Transaction<'_>,
+    command: &SessionNoticeCommand,
+) -> Result<ProjectionRevision, StoreError> {
+    require_running_epoch(transaction, &command.owner)?;
     let published = session_surface::notice_in(
-        &transaction,
+        transaction,
         &command.owner,
         &session_surface::SessionEventCommand {
             event: SessionScopedEvent::Notice(command.notice.clone()),
             now_millis: command.now_millis,
         },
     )?;
-    super::facts::commit(transaction)?;
     Ok(published.unwrap_or(ProjectionRevision::ZERO))
 }
 

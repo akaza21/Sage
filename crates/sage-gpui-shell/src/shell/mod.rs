@@ -16,6 +16,7 @@ mod mode_actions;
 mod notch;
 mod overlay_parts;
 mod overlays;
+mod perf_lifecycle;
 mod remote_folder_picker;
 mod shell_sig;
 mod sign_in_dialog;
@@ -195,18 +196,24 @@ impl WorkbenchView {
             s.keep_unsent_work(cx);
             s.refresh_open_requests(cx);
         });
+        let startup = state.clone();
+        cx.spawn(async move |_, cx| {
+            startup.update(cx, WorkbenchState::finish_deferred_startup);
+        })
+        .detach();
         sage_gpui_core::browser::remove_legacy_profile(&state, cx);
         let quit_persist_sub = cx.on_app_quit(|this, cx| {
-            let unfinished = this.state.update(cx, |s, _| {
+            let (unfinished, tokio, guard) = this.state.update(cx, |s, _| {
                 s.send_held_answers_before_quit();
                 s.flush_browser_tab_persistence();
                 s.flush_editor_tabs();
-                s.keep_unfinished_texts()
+                s.runtime.flush_durable_writers();
+                let (tokio, guard) = (s.runtime.tokio_handle(), s.runtime.begin_quit_flush());
+                (s.keep_unfinished_texts(), tokio, guard)
             });
             async move {
-                for work in unfinished {
-                    let _ = work.await;
-                }
+                perf_lifecycle::await_unfinished_within(tokio, unfinished).await;
+                drop(guard);
             }
         });
 
@@ -253,10 +260,15 @@ impl WorkbenchView {
     pub fn editor_view(&self) -> &Entity<EditorView> {
         &self.editor_view
     }
+
+    pub fn terminal_dock(&self) -> &Entity<TerminalDock> {
+        &self.terminal_dock
+    }
 }
 
 impl Render for WorkbenchView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.schedule_perf_frame_completion(window, cx);
         self.ensure_fallback_focus(window, cx);
         let snap = self.state.read(cx);
         let palette = snap.palette();

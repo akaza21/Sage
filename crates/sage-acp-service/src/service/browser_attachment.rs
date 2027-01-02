@@ -146,6 +146,20 @@ impl super::AcpService {
         self.clear_browser_highlight(label);
     }
 
+    pub fn suspend_browser_tab(&self, label: &str) {
+        self.browser_attachments.suspend_tab(label);
+    }
+
+    pub fn unload_browser_tab(&self, label: &str) {
+        self.browser_attachments.unload_tab(label);
+        self.clear_browser_highlight(label);
+    }
+
+    pub fn has_active_browser_automation(&self, label: &str) -> bool {
+        self.browser_attachments
+            .has_active_automation_for_tab(label)
+    }
+
     pub(crate) fn browser_hand_back_generation(
         &self,
         project: &SageProjectId,

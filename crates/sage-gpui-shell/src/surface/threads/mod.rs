@@ -28,7 +28,7 @@ use gpui_component::input::{InputEvent, InputState};
 use sage_workbench_store::ThreadOrder;
 
 use self::board::{Board, Grouping};
-use self::details::{ThreadDetails, refresh_details};
+use self::details::{ThreadDetails, refresh_details_by_key};
 pub(super) use self::filter::project_label;
 use self::filter::{ProjectFilter, ThreadFilter};
 pub(super) use self::inputs::Inputs;
@@ -41,10 +41,10 @@ use super::row_list::{ListPage, RowList};
 use super::thread_menu::{open_in_agent, toggle_done};
 use sage_gpui_core::loading::DelayedLoadTracker;
 use sage_gpui_core::popover::{BoundsCell, PopoverAnchor};
-use sage_gpui_core::state::{SurfacePage, WorkbenchState};
+use sage_gpui_core::state::{SurfacePage, ThreadKey, ThreadListChange, WorkbenchState};
 use sage_gpui_core::ui::Status;
 
-const ROWS_LOADED_AHEAD: usize = 12;
+const LOAD_MORE_LOOKAHEAD: usize = 8;
 
 pub(super) struct ThreadsPage {
     state: Entity<WorkbenchState>,
@@ -57,10 +57,10 @@ pub(super) struct ThreadsPage {
     has_pull_request: bool,
     order: ThreadOrder,
     load_order: Option<Task<()>>,
-    expanded: HashSet<String>,
+    expanded: HashSet<ThreadKey>,
     peek: Entity<Peek>,
     table: ThreadTable,
-    details: HashMap<String, Rc<ThreadDetails>>,
+    details: HashMap<ThreadKey, Rc<ThreadDetails>>,
     drawn_from: Option<Inputs>,
     visible: Range<usize>,
     bounds: BoundsCell,
@@ -138,46 +138,53 @@ impl ThreadsPage {
         if opened {
             self.load_order(cx);
         }
-        let near = if self.board.shown {
-            self.board.threads_near(&self.table)
-        } else {
-            let first = self.visible.start.saturating_sub(ROWS_LOADED_AHEAD);
-            let last = self.visible.end.max(1) + ROWS_LOADED_AHEAD;
-            self.table.threads_in(first..last)
-        };
-        self.state.update(cx, |state, cx| {
-            state.ensure_thread_list(cx);
-            let mut wanted: Vec<(&str, &str)> = near
-                .iter()
-                .map(|row| {
-                    (
-                        row.thread.project_id.as_str(),
-                        row.thread.thread_id.as_str(),
-                    )
-                })
-                .collect();
-            for row in &near {
-                if self.expanded.contains(&row.thread.thread_id) {
-                    for side in &row.side_chats {
-                        if side.host_id != row.host_id {
-                            wanted.push((side.project_id.as_str(), side.chat_id.as_str()));
-                        }
-                    }
-                }
-            }
-            state.ensure_threads(wanted, cx);
-        });
+        // `#1397`: Never fetch outcome bodies for collapsed Surface rows. Only load
+        // details on demand for explicitly expanded rows (and Peek handles its own selection).
+        let expanded_rows: Vec<_> = self
+            .expanded
+            .iter()
+            .filter_map(|key| self.table.thread_index_of(key))
+            .map(|idx| self.table.threads[idx].row.clone())
+            .collect();
+        self.ensure_expanded_details(&expanded_rows, cx);
 
+        let peeked_key = self.peeked(cx).map(super::peek::PeekedThread::key);
         let state = self.state.read(cx);
-        let expanded = |id: &str| self.expanded.contains(id);
-        let changed = refresh_details(&mut self.details, &near, expanded, state);
+        let mut shown_for_details = expanded_rows;
+        if let Some(key) = &peeked_key
+            && let Some(row) = state.thread_list().row_by_key(key)
+        {
+            shown_for_details.push(row.clone());
+        }
+        let changed = refresh_details_by_key(
+            &mut self.details,
+            &shown_for_details,
+            |key| self.expanded.contains(key) || peeked_key.as_ref() == Some(key),
+            state,
+        );
         let current = self
             .drawn_from
             .as_ref()
             .is_some_and(|inputs| inputs.still_match(state));
+        let only_list_changed = self
+            .drawn_from
+            .as_ref()
+            .is_some_and(|inputs| inputs.only_thread_list_changed(state));
+        let in_place_keys: Option<Vec<ThreadKey>> = match state.thread_list().last_change() {
+            ThreadListChange::InPlace(keys) if only_list_changed => Some(keys.to_vec()),
+            _ => None,
+        };
         let loading = !state.thread_list().loaded() && state.thread_list().error().is_none();
         self.loading
             .sync(loading, None, cx, |this| &mut this.loading);
+        if !opened
+            && !changed
+            && !current
+            && let Some(keys) = in_place_keys
+            && self.try_patch_in_place(&keys, cx)
+        {
+            return;
+        }
         if opened || changed || !current {
             self.rebuild(cx);
             self.sync(cx);
@@ -188,13 +195,16 @@ impl ThreadsPage {
         let state = self.state.read(cx);
         self.drawn_from = Some(Inputs::capture(state));
         let rows = state.thread_list().rows();
-        self.expanded
-            .retain(|id| rows.iter().any(|row| row.thread.thread_id == *id));
+        self.expanded.retain(|key| {
+            rows.iter()
+                .any(|row| row.host_id == key.host_id && row.thread.thread_id == key.thread_id)
+        });
 
         let first = self.list.first_shown();
         let query = self.search.read(cx).value().trim().to_lowercase();
+        let empty = HashSet::new();
         let listed_below_rows = if self.board.shown {
-            &HashSet::new()
+            &empty
         } else {
             &self.expanded
         };
@@ -225,7 +235,9 @@ impl ThreadsPage {
     }
 
     fn show_from_top(&mut self, cx: &mut Context<Self>) {
-        self.list.selected = self.peeked(cx).map(|thread| thread.thread_id.clone());
+        self.list.selected = self
+            .peeked(cx)
+            .map(|thread| self.table.row_key_for(thread.host_id, &thread.thread_id));
         self.list.last_index = 0;
         self.list.scroll.set_offset(point(px(0.0), px(0.0)));
         self.visible = 0..0;
@@ -285,14 +297,15 @@ impl ThreadsPage {
         self.show_from_top(cx);
     }
 
-    fn set_expanded(&mut self, thread_id: &str, expanded: bool, cx: &mut Context<Self>) {
+    fn set_expanded(&mut self, key: ThreadKey, expanded: bool, cx: &mut Context<Self>) {
         let changed = if expanded {
-            self.expanded.insert(thread_id.to_owned())
+            self.expanded.insert(key)
         } else {
-            self.expanded.remove(thread_id)
+            self.expanded.remove(&key)
         };
         if changed {
             self.rebuild(cx);
+            self.sync(cx);
         }
     }
 
@@ -355,10 +368,16 @@ impl ListPage for ThreadsPage {
         if measuring || self.visible == range {
             return;
         }
-        self.visible = range;
+        self.visible = range.clone();
+        let near_end = !self.table.items.is_empty()
+            && range.end + LOAD_MORE_LOOKAHEAD >= self.table.items.len();
         let page = cx.weak_entity();
         cx.defer(move |cx| {
             let _ = page.update(cx, |page, cx| {
+                if near_end && page.state.read(cx).thread_list().has_more_pages() {
+                    page.state
+                        .update(cx, |state, cx| state.load_more_threads(cx));
+                }
                 page.sync(cx);
                 cx.notify();
             });

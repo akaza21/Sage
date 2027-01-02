@@ -11,7 +11,6 @@ use super::artifact_db_ops::AnnotationDbOp;
 use super::artifact_model::{
     ArtifactOrigin, SaveOutcome, compose_revision_prompt, validate_relative_artifact_path,
 };
-
 impl AgentRightPane {
     pub(super) fn resolve_active_artifact(
         &self,
@@ -26,10 +25,10 @@ impl AgentRightPane {
 
     pub(super) fn previewed_artifact<'a>(
         &self,
-        artifacts: &'a [ChatArtifact],
+        artifacts: &'a [std::sync::Arc<ChatArtifact>],
     ) -> Option<&'a ChatArtifact> {
         let selected = self.selected_artifact_id.as_ref();
-        let can_preview = |a: &&ChatArtifact| {
+        let can_preview = |a: &&std::sync::Arc<ChatArtifact>| {
             !matches!(a.origin, ArtifactOrigin::WorkspaceFile { .. })
                 || super::artifact_model::workspace_file_has_preview(a.kind)
         };
@@ -37,6 +36,7 @@ impl AgentRightPane {
             .iter()
             .find(|a| Some(&a.id) == selected && can_preview(a))
             .or_else(|| artifacts.iter().find(can_preview))
+            .map(std::sync::Arc::as_ref)
     }
 
     pub(super) fn send_artifact_feedback_to_chat(&mut self, cx: &mut Context<Self>) {

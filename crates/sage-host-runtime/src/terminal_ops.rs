@@ -1,27 +1,25 @@
-//! Credit-bounded remote PTY lifecycle and streaming over `TerminalSessionPort`.
+//! Credit-bounded remote PTY opening, attachment, replay tailing, and wire dispatch.
 
-use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId};
-use sage_core::sync::lock;
 use sage_host_protocol::id::RemotePath;
 use sage_host_protocol::rpc::{HostRpcError, TerminalOpRequest, TerminalOpResponse};
-use sage_terminal::{
-    INPUT_BYTES, MAX_COLUMNS, MAX_ROWS, TerminalAuthority, TerminalHandle, TerminalScope,
-};
+use sage_terminal::{MAX_COLUMNS, MAX_ROWS, TerminalAuthority, TerminalScope};
 use tokio::sync::{Notify, broadcast};
 
 use crate::engine_state_types::{
     INITIAL_CREDIT_BYTES, MAX_OPEN_REMOTE_PTYS, STREAM_CHANNEL_CAP, TerminalStreamEvent,
 };
 use crate::local_engine::LocalHostEngine;
-use crate::pty_manager::{PtyAttachmentGuard, PtyReplayRing, RemotePtyEntry};
+use crate::pty_manager::{
+    PtyAttachmentGuard, PtyFlowSnapshot, PtyFlowStats, PtyReplayRing, RemotePtyEntry,
+};
 use crate::terminal_stream::{
-    HOME_TERMINAL_PROJECT_ID, HostTerminalAuthority, map_terminal_error, resolve_home_dir,
-    spawn_pty_pump, validate_terminal_cwd,
+    HOME_TERMINAL_PROJECT_ID, HostTerminalAuthority, PtyPumpSpec, map_terminal_error,
+    resolve_home_dir, spawn_pty_pump, validate_terminal_cwd,
 };
 
 impl LocalHostEngine {
@@ -52,6 +50,10 @@ impl LocalHostEngine {
             }
             TerminalOpRequest::Write { handle, data } => {
                 self.write_remote_terminal(handle, data).await?;
+                Ok(TerminalOpResponse::Ack)
+            }
+            TerminalOpRequest::WriteBatch { handle, seq, data } => {
+                self.write_remote_terminal_batch(handle, seq, data).await?;
                 Ok(TerminalOpResponse::Ack)
             }
             TerminalOpRequest::Resize { handle, cols, rows } => {
@@ -135,13 +137,12 @@ impl LocalHostEngine {
         self.terminal_streams().snapshot_tail(handle)
     }
 
-    pub fn reap_orphaned_terminals(&self, idle_grace: Duration) -> usize {
-        let expired = self.terminal_streams().take_orphaned(idle_grace);
-        let count = expired.len();
-        for (_id, scope, handle) in expired {
-            let _ = self.terminals().terminate_session(&scope, handle);
-        }
-        count
+    pub fn remote_terminal_flow_stats(&self, handle: u64) -> Option<PtyFlowSnapshot> {
+        self.terminal_streams().flow_stats(handle)
+    }
+
+    pub fn remote_terminal_replay_bytes(&self) -> usize {
+        self.terminal_streams().total_replay_bytes()
     }
 
     #[expect(clippy::too_many_arguments, reason = "internal PTY open wiring")]
@@ -200,6 +201,7 @@ impl LocalHostEngine {
         let numeric_id = self.terminal_streams().mint_handle();
         let (stream_tx, initial_rx) = broadcast::channel(STREAM_CHANNEL_CAP);
         let replay = Arc::new(Mutex::new(PtyReplayRing::default()));
+        let flow_stats = Arc::new(PtyFlowStats::default());
         let attached_clients = Arc::new(AtomicUsize::new(0));
         let detached_since = Arc::new(Mutex::new(Some(Instant::now())));
         let (stored_initial_rx, returned_rx, attach_guard) = if keep_initial_rx_in_entry {
@@ -244,20 +246,28 @@ impl LocalHostEngine {
                     replay: Arc::clone(&replay),
                     attached_clients,
                     detached_since,
+                    write_lock: Arc::new(tokio::sync::Mutex::new(())),
+                    last_write_seq: Arc::new(AtomicU64::new(0)),
+                    resize_lock: Arc::new(tokio::sync::Mutex::new(())),
+                    pending_resize: Arc::new(Mutex::new(None)),
+                    flow_stats: Arc::clone(&flow_stats),
                 },
             );
 
         spawn_pty_pump(
             Arc::clone(self),
-            numeric_id,
-            scope,
-            created.handle,
-            authority,
-            credit,
-            credit_notify,
-            closed,
-            stream_tx,
-            replay,
+            PtyPumpSpec {
+                numeric_id,
+                scope,
+                handle: created.handle,
+                authority,
+                credit,
+                credit_notify,
+                closed,
+                stream_tx,
+                replay,
+                flow_stats,
+            },
         );
         if let Some(cmd) = initial_command.filter(|c| !c.is_empty()) {
             let mut line = cmd.into_bytes();
@@ -276,125 +286,6 @@ impl LocalHostEngine {
             },
             returned_rx,
             attach_guard,
-        ))
-    }
-
-    async fn write_remote_terminal(&self, handle: u64, data: Vec<u8>) -> Result<(), HostRpcError> {
-        let (scope, term_handle, authority) = self.lookup_remote_terminal(handle)?;
-        let text = String::from_utf8_lossy(&data).into_owned();
-        let mut rest = text.as_str();
-        while !rest.is_empty() {
-            let split_at = if rest.len() <= INPUT_BYTES {
-                rest.len()
-            } else {
-                let mut end = INPUT_BYTES;
-                while end > 0 && !rest.is_char_boundary(end) {
-                    end -= 1;
-                }
-                end.max(1)
-            };
-            let (chunk, tail) = rest.split_at(split_at);
-            rest = tail;
-            self.terminals()
-                .write_input(authority.as_ref(), &scope, term_handle, chunk)
-                .await
-                .map_err(map_terminal_error)?;
-        }
-        Ok(())
-    }
-
-    async fn resize_remote_terminal(
-        &self,
-        handle: u64,
-        cols: u16,
-        rows: u16,
-    ) -> Result<(), HostRpcError> {
-        let (scope, term_handle, authority) = self.lookup_remote_terminal(handle)?;
-        self.terminals()
-            .resize(
-                authority.as_ref(),
-                &scope,
-                term_handle,
-                cols.clamp(1, MAX_COLUMNS),
-                rows.clamp(1, MAX_ROWS),
-            )
-            .await
-            .map_err(map_terminal_error)
-    }
-
-    pub(crate) fn close_project_terminals(&self, project_id: &str) {
-        self.close_remote_terminals(|entry| entry.scope.project.as_str() == project_id);
-    }
-
-    pub fn devices_with_terminals(&self) -> HashSet<String> {
-        let sessions = lock(&self.terminal_streams().sessions);
-        let devices = sessions.values().filter_map(|entry| entry.device.clone());
-        devices.collect()
-    }
-
-    pub fn close_terminals_of_device(&self, device: &str) {
-        self.close_remote_terminals(|entry| entry.device.as_deref() == Some(device));
-    }
-
-    pub fn close_all_remote_terminals(&self) {
-        self.close_remote_terminals(|_| true);
-    }
-
-    fn close_remote_terminals(&self, is_ending: impl Fn(&RemotePtyEntry) -> bool) {
-        let sessions = &self.terminal_streams().sessions;
-        let ending: Vec<u64> = sessions
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .filter(|(_, entry)| is_ending(entry))
-            .map(|(handle, _)| *handle)
-            .collect();
-        for handle in ending {
-            let _ = self.close_remote_terminal(handle);
-        }
-    }
-
-    fn close_remote_terminal(&self, handle: u64) -> Result<(), HostRpcError> {
-        let entry = self
-            .terminal_streams()
-            .sessions
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&handle)
-            .ok_or_else(|| HostRpcError::NotFound {
-                message: format!("unknown terminal handle {handle}"),
-            })?;
-        entry.closed.store(true, Ordering::Release);
-        entry.credit_notify.notify_waiters();
-        let _ = self
-            .terminals()
-            .terminate_session(&entry.scope, entry.handle);
-        Ok(())
-    }
-
-    fn lookup_remote_terminal(
-        &self,
-        handle: u64,
-    ) -> Result<
-        (
-            TerminalScope,
-            TerminalHandle,
-            Arc<dyn TerminalAuthority + Send + Sync>,
-        ),
-        HostRpcError,
-    > {
-        let guard = self
-            .terminal_streams()
-            .sessions
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let entry = guard.get(&handle).ok_or_else(|| HostRpcError::NotFound {
-            message: format!("unknown terminal handle {handle}"),
-        })?;
-        Ok((
-            entry.scope.clone(),
-            entry.handle,
-            Arc::clone(&entry.authority),
         ))
     }
 }

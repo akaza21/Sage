@@ -73,13 +73,21 @@ impl HarnessCatalog {
             .find(|definition| definition.id == harness_id)
             .ok_or_else(|| AppError::UnknownHarness(harness_id.into()))?;
 
-        if definition.install_state == "available"
-            && let Some(models) = self
-                .registry
-                .for_harness(harness_id)
-                .and_then(|record| record.launch_models(probe))
-        {
-            return Ok(models);
+        if definition.install_state == "available" {
+            let models = if probe {
+                self.registry.probe_launch_models(
+                    harness_id,
+                    sage_acp_service::ProbePriority::Interactive,
+                    false,
+                )
+            } else {
+                self.registry
+                    .for_harness(harness_id)
+                    .and_then(|record| record.launch_models(false))
+            };
+            if let Some(models) = models {
+                return Ok(models);
+            }
         }
         if definition.install_state != "available" || definition.transport == HarnessTransport::Acp
         {

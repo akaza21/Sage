@@ -8,6 +8,9 @@ use sage_domain::project::{AgentRailChat, ProjectListItem};
 use sage_project::MAX_PROJECTS;
 
 pub(super) const MAX_AGENT_RAIL_CHATS_PER_PROJECT: i64 = 8;
+/// Bounded archived-thread head loaded per project during Bootstrap (#1426).
+/// Full archive navigation uses `page_thread_summaries` / `page_archived_threads`.
+pub const MAX_BOOTSTRAP_RAIL_ARCHIVED: usize = 8;
 
 const RAIL_RECENCY_ORDER: &str =
     "w.pinned DESC, COALESCE(c.updated_at, w.updated_at, 0) DESC, w.position, w.id";
@@ -112,7 +115,11 @@ pub(super) fn load_project_list(connection: &Connection) -> AppResult<Vec<Projec
                 }
             }
         }
-        project.rail_archived = crate::chat_rows::archived_chats_in(connection, &project.id)?;
+        project.rail_archived = crate::chat_rows::archived_chats_page_in(
+            connection,
+            &project.id,
+            MAX_BOOTSTRAP_RAIL_ARCHIVED,
+        )?;
     }
     Ok(projects)
 }

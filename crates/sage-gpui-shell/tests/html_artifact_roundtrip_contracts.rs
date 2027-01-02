@@ -544,6 +544,7 @@ fn live_html_revision_updates_in_place_across_streaming_write(cx: &mut TestAppCo
     let changed = BackendEvent::ArtifactsChanged {
         project_id: saved.project.id.clone(),
         chat_id: saved.chat.clone(),
+        artifact_id: Some("page".into()),
     };
     state.update(vcx, |s, cx| {
         s.handle_backend_events(vec![changed, finished], cx)

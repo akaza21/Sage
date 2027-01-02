@@ -26,10 +26,16 @@ pub(crate) fn validate_line_ending(line_ending: &str) -> AppResult<()> {
 }
 
 pub fn canonicalize_editor_content(content: String, line_ending: &str) -> String {
+    canonicalize_editor_content_checked(content, line_ending).0
+}
+
+/// Canonicalizes CRLF line endings to LF (unless `line_ending == "mixed"`)
+/// and reports whether the text changed.
+pub fn canonicalize_editor_content_checked(content: String, line_ending: &str) -> (String, bool) {
     if line_ending == "mixed" || !content.contains("\r\n") {
-        content
+        (content, false)
     } else {
-        content.replace("\r\n", "\n")
+        (content.replace("\r\n", "\n"), true)
     }
 }
 
@@ -197,24 +203,53 @@ pub struct SaveFormatOptions {
 }
 
 impl SaveFormatOptions {
-    pub fn format(self, content: &str) -> String {
-        let mut result = if self.trim_trailing_whitespace {
-            content
-                .split('\n')
-                .map(|line| {
-                    let text = line.strip_suffix('\r').unwrap_or(line);
-                    let kept_end = &line[text.len()..];
-                    text.trim_end_matches([' ', '\t']).to_owned() + kept_end
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        } else {
-            content.to_owned()
-        };
-        if self.insert_final_newline && !result.is_empty() && !result.ends_with('\n') {
-            result.push('\n');
+    /// Formats `content` without cloning when neither option mutates the text,
+    /// returning `(formatted, changed)`.
+    pub fn format_cow<'a>(self, content: &'a str) -> (Cow<'a, str>, bool) {
+        if !self.trim_trailing_whitespace && !self.insert_final_newline {
+            return (Cow::Borrowed(content), false);
         }
-        result
+        let needs_trim = self.trim_trailing_whitespace
+            && content.split('\n').any(|line| {
+                let text = line.strip_suffix('\r').unwrap_or(line);
+                matches!(text.as_bytes().last(), Some(b' ' | b'\t'))
+            });
+        if !needs_trim {
+            if self.insert_final_newline && !content.is_empty() && !content.ends_with('\n') {
+                let mut out = String::with_capacity(content.len() + 1);
+                out.push_str(content);
+                out.push('\n');
+                return (Cow::Owned(out), true);
+            }
+            return (Cow::Borrowed(content), false);
+        }
+
+        let mut out = String::with_capacity(content.len() + usize::from(self.insert_final_newline));
+        for (index, line) in content.split('\n').enumerate() {
+            if index > 0 {
+                out.push('\n');
+            }
+            let text = line.strip_suffix('\r').unwrap_or(line);
+            let kept_end = &line[text.len()..];
+            out.push_str(text.trim_end_matches([' ', '\t']));
+            out.push_str(kept_end);
+        }
+        if self.insert_final_newline && !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        (Cow::Owned(out), true)
+    }
+
+    /// Formats an owned string in place when unchanged, avoiding a clone.
+    pub fn format_owned(self, content: String) -> (String, bool) {
+        match self.format_cow(&content) {
+            (Cow::Borrowed(_), changed) => (content, changed),
+            (Cow::Owned(formatted), changed) => (formatted, changed),
+        }
+    }
+
+    pub fn format(self, content: &str) -> String {
+        self.format_cow(content).0.into_owned()
     }
 }
 

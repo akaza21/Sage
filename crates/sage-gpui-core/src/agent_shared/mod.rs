@@ -1,6 +1,7 @@
 //! Shared agent/chat models, error formatting, annotation marks, and artifact surface models.
 
 pub mod artifact_catalog;
+pub mod artifact_catalog_cache;
 pub mod artifact_drag;
 pub mod artifact_model;
 pub mod chat_actions;

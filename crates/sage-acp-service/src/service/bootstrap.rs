@@ -107,6 +107,11 @@ impl AcpService {
             codex_shared_hosts: Arc::default(),
             live_trees: sage_acp_core::TreeCapacityPool::live(),
             quota_changed: Arc::default(),
+            quota_probes: Arc::new(super::probe_gate::ProbeCoordinator::new(
+                super::probe_gate::DEFAULT_QUOTA_FRESHNESS_TTL,
+                super::probe_gate::MAX_SPECULATIVE_PROBES,
+            )),
+            terminal_port: std::sync::Mutex::new(None),
             #[cfg(any(debug_assertions, feature = "diagnostics"))]
             codex_runtime_identity: Arc::new(super::CodexRuntimeIdentityLedger::new()),
             #[cfg(test)]

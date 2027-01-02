@@ -194,7 +194,16 @@ impl SearchEngine {
             excluded: &excluded,
         };
         for workspace in workspaces {
+            if self.control.is_cancelled() {
+                budget.truncated = true;
+                break;
+            }
             self.search_root_with_options(workspace, root_params, &mut matches, &mut budget);
+        }
+        if self.control.is_cancelled() {
+            matches.clear();
+            self.control.note_matches(0);
+            budget.truncated = true;
         }
         Ok(WorkspaceSearchOutcome {
             matches,

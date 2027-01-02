@@ -119,6 +119,11 @@ impl WorkbenchState {
     /// harness (`T5`) and always caches non-empty results even if the user switched tabs.
     pub fn request_harness_models_async(&mut self, harness_id: String, cx: &mut Context<Self>) {
         let host_id = self.active_host_id();
+        if host_id.is_local() {
+            self.runtime
+                .engine()
+                .set_preferred_harness_id(Some(harness_id.clone()));
+        }
         let key = (host_id, harness_id.clone());
         if self.models_fetch_tasks.contains_key(&key)
             || self.models_fetch_tasks.len() >= MAX_CACHED_HARNESS_MODELS
@@ -133,13 +138,7 @@ impl WorkbenchState {
                 cx.background_executor()
                     .spawn(async move {
                         let models = rt.models_for_harness(&hid);
-                        if !models.is_empty() {
-                            let _ = rt.settings().remember_harness_models(
-                                &hid,
-                                &models,
-                                sage_core::time::now_millis(),
-                            );
-                        }
+                        rt.engine().remember_probed_harness_models(&hid, &models);
                         rt.record_probed_commands(&hid);
                         models
                     })
@@ -245,6 +244,9 @@ impl WorkbenchState {
                 .and_then(|d| d.harness_id.map(|h| (h, d.model_id, d.effort)));
             self.sync_selected_harness_and_model(preferred);
         }
+        self.runtime
+            .engine()
+            .set_preferred_harness_id(self.selected_harness_id.clone());
         if let Some(hid) = self.selected_harness_id.clone()
             && self.cached_models_for_harness(&hid).is_empty()
         {

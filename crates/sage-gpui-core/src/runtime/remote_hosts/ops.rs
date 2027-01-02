@@ -1,33 +1,43 @@
-//! `HostId`-scoped workspace, dev-port, SOCKS5, and terminal operations on `BackendRuntime`.
+//! RPC dispatch, abort-on-drop cancellation (`#1407`), event bridging, SOCKS5 proxy,
+//! and remote project root/download lookup.
 
-use std::mem::discriminant;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use sage_core::error::{AppError, AppResult};
+use sage_core::perf_trace::ActionId;
 use sage_domain::resource::ResourceRef;
-use sage_host_protocol::event::{HostEvent, HostEventEnvelope, ListeningPort};
+use sage_host_protocol::event::{HostEvent, HostEventEnvelope};
 use sage_host_protocol::id::{HostId, HostInstanceId, RemotePath};
 use sage_host_protocol::route::HostConnectionState;
 use sage_host_protocol::rpc::{
-    ClassifiedWorkspacePath, HostRequest, HostResponse, TerminalOpRequest, TerminalOpResponse,
+    ClassifiedWorkspacePath, HostRequest, HostResponse, HostRpcError, TerminalOpRequest,
     WorkspaceOpRequest, WorkspaceOpResponse,
 };
-use sage_host_runtime::backend::{HostBackend, TerminalStreamEvent};
+use sage_host_runtime::HostBackend as _;
 use sage_remote_transport::session_mux::RemoteHostSession;
 use sage_remote_transport::socks_proxy::LocalSocks5Proxy;
-use tokio::sync::broadcast::{self, error::RecvError};
+use tokio::sync::broadcast;
 use tokio::task::AbortHandle;
 
 use super::transport::{ActiveRemoteSession, NOT_CONNECTED, SshTunnelDialer, lock, map_rpc_err};
 use crate::runtime::{BackendRuntime, RuntimeEvent};
 
+pub(super) struct AbortOnDrop(pub(super) AbortHandle);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 impl BackendRuntime {
     pub(crate) fn active_remote_by_instance(
         &self,
-        host_id: HostInstanceId,
+        iid: HostInstanceId,
     ) -> Result<Arc<ActiveRemoteSession>, String> {
         lock(&self.inner.remote_hosts.by_instance)
-            .get(&host_id)
+            .get(&iid)
             .cloned()
             .ok_or_else(|| NOT_CONNECTED.to_owned())
     }
@@ -35,72 +45,174 @@ impl BackendRuntime {
     pub(super) fn bridge_session_events(
         &self,
         iid: HostInstanceId,
-        session: &RemoteHostSession,
+        session: &Arc<RemoteHostSession>,
     ) -> AbortHandle {
-        let mut events = session.subscribe();
-        let mut connection = session.watch_connection();
-        let tx = self.inner.runtime_events.clone();
-        let look = |state: &HostConnectionState| {
-            let route = state.active_route().cloned();
-            let pause = match state {
-                HostConnectionState::Reconnecting { next_retry_ms, .. } => Some(*next_retry_ms),
-                _ => None,
-            };
-            (discriminant(state), pause, route)
-        };
-        let mut shown = look(&connection.borrow_and_update());
-        let bridge = async move {
-            loop {
-                let event = tokio::select! {
-                    event = events.recv() => match event {
-                        Ok(sequenced) => sequenced.event,
-                        Err(RecvError::Lagged(_)) => HostEvent::Resync,
-                        Err(RecvError::Closed) => break,
-                    },
-                    Ok(()) = connection.changed() => {
-                        let state = look(&connection.borrow_and_update());
-                        if shown == state {
-                            continue;
+        let mut events_rx = session.subscribe();
+        let mut state_rx = session.watch_connection();
+        let rt_events = self.inner.runtime_events.clone();
+        let host_id = HostId::Remote(iid);
+        let session_ref = Arc::clone(session);
+        let by_instance = Arc::downgrade(&self.inner);
+        self.tokio_handle()
+            .spawn(async move {
+                let mut was_connected =
+                    matches!(*state_rx.borrow(), HostConnectionState::Connected { .. });
+                loop {
+                    tokio::select! {
+                        ev = events_rx.recv() => match ev {
+                            Ok(seq_ev) => {
+                                let _ = rt_events.send(RuntimeEvent::Host(HostEventEnvelope {
+                                    host_id,
+                                    event: seq_ev.event,
+                                }));
+                            }
+                            Err(broadcast::error::RecvError::Lagged(_)) => {
+                                let _ = rt_events.send(RuntimeEvent::Host(HostEventEnvelope {
+                                    host_id,
+                                    event: HostEvent::Resync,
+                                }));
+                            }
+                            Err(broadcast::error::RecvError::Closed) => break,
+                        },
+                        changed = state_rx.changed() => {
+                            if changed.is_err() {
+                                break;
+                            }
+                            let now_connected = matches!(
+                                *state_rx.borrow(),
+                                HostConnectionState::Connected { .. }
+                            );
+                            if now_connected != was_connected {
+                                was_connected = now_connected;
+                                if now_connected
+                                    && let Some(inner) = by_instance.upgrade()
+                                    && let Some(entry) =
+                                        lock(&inner.remote_hosts.by_instance).get(&iid).cloned()
+                                {
+                                    entry.dev_ports.clear();
+                                }
+                                let _ = rt_events.send(RuntimeEvent::ConnectionChanged);
+                            }
                         }
-                        let event = if shown.0 == state.0 {
-                            RuntimeEvent::ConnectingStep
-                        } else {
-                            RuntimeEvent::ConnectionChanged
-                        };
-                        shown = state;
-                        let _ = tx.send(event);
-                        continue;
                     }
-                };
-                let host_id = HostId::Remote(iid);
-                let _ = tx.send(RuntimeEvent::Host(HostEventEnvelope { host_id, event }));
-            }
-        };
-        self.tokio_handle().spawn(bridge).abort_handle()
+                }
+                let _ = session_ref;
+            })
+            .abort_handle()
     }
 
+    /// Dispatches a `HostRequest` to `host_id` with abort-on-drop cancellation (`#1407`, `#1411`).
     pub(crate) async fn call_host(
         &self,
         host_id: HostId,
         req: HostRequest,
     ) -> AppResult<HostResponse> {
+        self.call_host_with_action(host_id, req, None).await
+    }
+
+    /// Dispatches a `HostRequest` with optional `#1383` native action-trace correlation.
+    pub(crate) async fn call_host_with_action(
+        &self,
+        host_id: HostId,
+        req: HostRequest,
+        action_id: Option<ActionId>,
+    ) -> AppResult<HostResponse> {
         let client_id = self.inner.remote_hosts.client_id.clone();
         match host_id {
-            HostId::Local => self
-                .inner
-                .backend
-                .call(&client_id, req)
-                .await
-                .map_err(map_rpc_err),
+            HostId::Local => {
+                if let Some(aid) = action_id
+                    && sage_core::perf_trace::is_enabled()
+                {
+                    let (res, _spans) = self
+                        .inner
+                        .engine
+                        .dispatch_traced(&client_id, req, Some(aid.0))
+                        .await;
+                    return res.map_err(map_rpc_err);
+                }
+                self.inner
+                    .backend
+                    .call(&client_id, req)
+                    .await
+                    .map_err(map_rpc_err)
+            }
             HostId::Remote(iid) => {
                 let entry = self
                     .active_remote_by_instance(iid)
                     .map_err(AppError::ComputerDidNotAnswer)?;
-                self.tokio_handle()
-                    .spawn(async move { entry.session.call(&client_id, req).await })
+                let connect_started_at = entry.connect_started_at;
+                let handle = self.tokio_handle().spawn(async move {
+                    entry
+                        .session
+                        .call_with_action(&client_id, req, action_id)
+                        .await
+                });
+                let _abort_on_drop = AbortOnDrop(handle.abort_handle());
+                let resp = handle
                     .await
                     .map_err(|e| AppError::InvalidRequest(e.to_string()))?
-                    .map_err(map_rpc_err)
+                    .map_err(map_rpc_err)?;
+                if matches!(
+                    resp,
+                    HostResponse::ResyncSnapshot(_)
+                        | HostResponse::Bootstrap(_)
+                        | HostResponse::ThreadList(_)
+                        | HostResponse::ChatPage(_)
+                ) {
+                    self.note_first_usable_thread_loaded(iid, connect_started_at);
+                }
+                Ok(resp)
+            }
+        }
+    }
+
+    fn note_first_usable_thread_loaded(&self, iid: HostInstanceId, started_at: Instant) {
+        let key = iid.to_string();
+        let mut timings = lock(&self.inner.remote_hosts.last_connect_timings);
+        if let Some(entry) = timings.get_mut(&key)
+            && entry.first_usable_thread_ms.is_none()
+        {
+            entry.first_usable_thread_ms =
+                Some(u64::try_from(started_at.elapsed().as_millis()).unwrap_or(u64::MAX));
+        }
+    }
+
+    pub(crate) async fn resize_remote_terminal_rpc(
+        &self,
+        iid: HostInstanceId,
+        handle: u64,
+        cols: u16,
+        rows: u16,
+    ) -> Result<(), HostRpcError> {
+        let entry = self
+            .active_remote_by_instance(iid)
+            .map_err(|message| HostRpcError::Disconnected { message })?;
+        let client_id = self.inner.remote_hosts.client_id.clone();
+        let req = HostRequest::TerminalOp(TerminalOpRequest::Resize { handle, cols, rows });
+        entry.session.call(&client_id, req).await.map(|_| ())
+    }
+
+    pub(crate) async fn wait_remote_host_connected(&self, iid: HostInstanceId) -> bool {
+        let mut events = self.subscribe_runtime_events();
+        if self.is_remote_host_connected(iid) {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            return true;
+        }
+        loop {
+            let session_notify = self.inner.remote_hosts.session_changed.notified();
+            tokio::pin!(session_notify);
+            session_notify.as_mut().enable();
+            if self.is_remote_host_connected(iid) {
+                return true;
+            }
+            tokio::select! {
+                () = &mut session_notify => {}
+                ev = events.recv() => match ev {
+                    Ok(RuntimeEvent::ConnectionChanged)
+                    | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Ok(_) => {}
+                    Err(broadcast::error::RecvError::Closed) => return false,
+                }
             }
         }
     }
@@ -212,15 +324,6 @@ impl BackendRuntime {
         }
     }
 
-    pub async fn list_dev_ports_for_host(&self, host_id: HostId) -> AppResult<Vec<ListeningPort>> {
-        match self.call_host(host_id, HostRequest::ListDevPorts).await? {
-            HostResponse::DevPorts(ports) => Ok(ports),
-            _ => Err(AppError::InvalidRequest(
-                "unexpected dev ports response".into(),
-            )),
-        }
-    }
-
     pub fn remote_client_id(&self) -> &str {
         &self.inner.remote_hosts.client_id
     }
@@ -231,157 +334,36 @@ impl BackendRuntime {
         guard.as_ref().map(|p| p.addr().port())
     }
 
+    /// Idempotently returns or binds the single per-session SOCKS5 proxy for `host_id` (`#1440`).
     pub(crate) async fn open_socks_proxy_for_host(
         &self,
         host_id: HostInstanceId,
     ) -> Result<u16, String> {
         let entry = self.active_remote_by_instance(host_id)?;
-        let mut guard = entry.socks_proxy.lock().await;
-        if let Some(proxy) = guard.as_ref() {
+        if let Ok(guard) = entry.socks_proxy.try_lock()
+            && let Some(proxy) = guard.as_ref()
+        {
             return Ok(proxy.addr().port());
         }
-        let dialer = Arc::new(SshTunnelDialer {
-            client_id: self.inner.remote_hosts.client_id.clone(),
-            session: Arc::clone(&entry.session),
-        });
-        let proxy = self
-            .tokio_handle()
-            .spawn(async move { LocalSocks5Proxy::bind(dialer).await })
+        let client_id = self.inner.remote_hosts.client_id.clone();
+        self.tokio_handle()
+            .spawn(async move {
+                let mut guard = entry.socks_proxy.lock().await;
+                if let Some(proxy) = guard.as_ref() {
+                    return Ok(proxy.addr().port());
+                }
+                let dialer = Arc::new(SshTunnelDialer {
+                    client_id,
+                    session: Arc::clone(&entry.session),
+                });
+                let proxy = LocalSocks5Proxy::bind(dialer)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let port = proxy.addr().port();
+                *guard = Some(Arc::new(proxy));
+                Ok(port)
+            })
             .await
             .map_err(|e| e.to_string())?
-            .map_err(|e| e.to_string())?;
-        let port = proxy.addr().port();
-        *guard = Some(Arc::new(proxy));
-        Ok(port)
-    }
-
-    pub async fn open_terminal_for_host(
-        &self,
-        host_id: HostId,
-        project_id: String,
-        cwd: Option<RemotePath>,
-        cols: u16,
-        rows: u16,
-        initial_command: Option<String>,
-    ) -> sage_core::error::AppResult<(
-        u64,
-        Option<RemotePath>,
-        Option<broadcast::Receiver<TerminalStreamEvent>>,
-    )> {
-        let req = HostRequest::TerminalOp(TerminalOpRequest::Open {
-            project_id,
-            cwd,
-            cols,
-            rows,
-            initial_command,
-        });
-        match self
-            .call_host(host_id, req)
-            .await
-            .map_err(|e| sage_core::error::AppError::ComputerDidNotAnswer(e.to_string()))?
-        {
-            HostResponse::TerminalOp(TerminalOpResponse::Opened { handle, cwd }) => {
-                let stream = match host_id {
-                    HostId::Local => {
-                        HostBackend::subscribe_terminal(self.inner.backend.as_ref(), handle)
-                    }
-                    HostId::Remote(iid) => self
-                        .active_remote_by_instance(iid)
-                        .ok()
-                        .and_then(|e| e.session.subscribe_terminal(handle)),
-                };
-                Ok((handle, cwd, stream))
-            }
-            _ => Err(sage_core::error::AppError::InvalidRequest(
-                "unexpected terminal open response".into(),
-            )),
-        }
-    }
-
-    pub(crate) async fn write_terminal_for_host(
-        &self,
-        host_id: HostId,
-        handle: u64,
-        data: Vec<u8>,
-    ) -> Result<(), String> {
-        self.call_host(
-            host_id,
-            HostRequest::TerminalOp(TerminalOpRequest::Write { handle, data }),
-        )
-        .await
-        .map(|_| ())
-        .map_err(|e| e.to_string())
-    }
-
-    pub(crate) async fn resize_terminal_for_host(
-        &self,
-        host_id: HostId,
-        handle: u64,
-        cols: u16,
-        rows: u16,
-    ) -> Result<(), String> {
-        self.call_host(
-            host_id,
-            HostRequest::TerminalOp(TerminalOpRequest::Resize { handle, cols, rows }),
-        )
-        .await
-        .map(|_| ())
-        .map_err(|e| e.to_string())
-    }
-
-    pub async fn close_terminal_for_host(&self, host_id: HostId, handle: u64) {
-        if let HostId::Remote(iid) = host_id {
-            if let Some(kept) = lock(&self.inner.remote_hosts.open_terminals).get_mut(&iid) {
-                kept.remove(&handle);
-            }
-            if let Ok(entry) = self.active_remote_by_instance(iid) {
-                entry.session.forget_terminal(handle);
-            }
-        }
-        let close = HostRequest::TerminalOp(TerminalOpRequest::Close { handle });
-        if self.call_host(host_id, close).await.is_err()
-            && let HostId::Remote(iid) = host_id
-            && !self.is_remote_host_connected(iid)
-        {
-            let mut closed = lock(&self.inner.remote_hosts.closed_while_away);
-            closed.entry(iid).or_default().push(handle);
-        }
-    }
-
-    pub(crate) fn close_terminals_closed_while_away(&self) {
-        let closed: Vec<_> = lock(&self.inner.remote_hosts.closed_while_away)
-            .extract_if(|iid, _| self.is_remote_host_connected(*iid))
-            .collect();
-        for (iid, handle) in closed
-            .into_iter()
-            .flat_map(|(iid, handles)| handles.into_iter().map(move |handle| (iid, handle)))
-        {
-            let runtime = self.clone();
-            self.tokio_handle().spawn(async move {
-                runtime
-                    .close_terminal_for_host(HostId::Remote(iid), handle)
-                    .await;
-            });
-        }
-    }
-
-    pub(crate) fn add_terminal_credit_for_host(
-        &self,
-        host_id: HostId,
-        handle: u64,
-        add_bytes: u32,
-    ) -> Result<(), String> {
-        match host_id {
-            HostId::Local => self
-                .inner
-                .backend
-                .add_terminal_credit(handle, add_bytes)
-                .map_err(|e| e.to_string()),
-            HostId::Remote(iid) => self
-                .active_remote_by_instance(iid)?
-                .session
-                .add_terminal_credit(handle, add_bytes)
-                .map_err(|e| e.to_string()),
-        }
     }
 }

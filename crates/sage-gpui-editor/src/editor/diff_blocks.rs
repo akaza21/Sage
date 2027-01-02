@@ -148,8 +148,81 @@ impl DiffTabView {
 
     fn change_lines(&self, change: usize) -> Option<Vec<DiffLine>> {
         let change = self.surface.prepared.as_ref()?.changes.get(change)?;
-        let hunk = self.diff.as_ref()?.as_ref().ok()?.hunks.get(change.hunk)?;
+        let hunk = self
+            .patch
+            .as_ref()?
+            .as_ref()
+            .ok()?
+            .file_diff()
+            .hunks
+            .get(change.hunk)?;
         hunk.lines.get(change.lines.clone()).map(<[_]>::to_vec)
+    }
+
+    pub(super) fn run_git(
+        &mut self,
+        done: &'static str,
+        cx: &mut Context<Self>,
+        operation: impl FnOnce(
+            &sage_gpui_core::runtime::BackendRuntime,
+        ) -> sage_core::error::AppResult<()>
+        + Send
+        + 'static,
+    ) {
+        if self.busy {
+            return;
+        }
+        let (load, runtime) = (self.diff_loader(), self.state.read(cx).runtime.clone());
+        let split_mode = self.split_mode && !self.shares_window;
+        let max_lines = self.max_lines;
+        let open_folds = self.surface.open_folds.clone();
+        self.reload_count = self.reload_count.saturating_add(1);
+        let load_seq = self.reload_count;
+        self.prepare_task = None;
+        let generation = self.next_prepare_gen();
+        self.busy = true;
+        self.git_task = Some(cx.spawn(async move |this, cx| {
+            let work = cx.background_spawn(async move {
+                operation(&runtime)?;
+                let loaded = load(&runtime);
+                let prepared = super::diff_model::PreparedDiff::prepare_loaded_patch(
+                    &loaded.0,
+                    split_mode,
+                    max_lines,
+                    &open_folds,
+                );
+                sage_core::error::AppResult::Ok((loaded, prepared))
+            });
+            let outcome = work.await;
+            let _ = this.update(cx, |view, cx| {
+                view.busy = false;
+                view.git_task = None;
+                match outcome {
+                    Ok((loaded, prepared)) => {
+                        let words = format!("{done} {}", view.resource.relative_path);
+                        toast(&view.state, words, false, cx);
+                        if view.reload_count == load_seq {
+                            if view.prepare_gen == generation {
+                                view.show_diff_with_prepared(loaded, prepared, cx);
+                            } else {
+                                view.show_diff_with_prepared(loaded, None, cx);
+                                view.rebuild_prepared(cx);
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        let words = format!(
+                            "Could not change the files in Git: {}",
+                            err.public_message()
+                        );
+                        toast(&view.state, words, true, cx);
+                        view.reload(cx);
+                    }
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
     }
 
     fn use_change(&mut self, lines: Vec<DiffLine>, action: BlockAction, cx: &mut Context<Self>) {
@@ -165,8 +238,12 @@ impl DiffTabView {
     }
 
     pub(super) fn ask_to_discard_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(Ok(shown)) = &self.diff {
-            self.ask_to_undo(Undo::File(shown.clone(), self.scope.clone()), window, cx);
+        if let Some(Ok(shown)) = &self.patch {
+            self.ask_to_undo(
+                Undo::File(shown.file_diff().clone(), self.scope.clone()),
+                window,
+                cx,
+            );
         }
     }
 

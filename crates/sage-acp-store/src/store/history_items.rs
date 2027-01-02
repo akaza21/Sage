@@ -91,6 +91,8 @@ pub(super) fn load(input: HistoryLoad<'_>) -> Result<HistorySlice, StoreError> {
     let mut turn_bytes = Vec::with_capacity(rows.len());
     let mut live_item_bytes = Vec::new();
     let mut next_cursor = None;
+    let mut reused_terminal_turns = 0_usize;
+    let mut reused_live_items = 0_usize;
 
     for (row_idx, row) in rows.iter().enumerate() {
         if budget.item_count == max_items {
@@ -107,6 +109,7 @@ pub(super) fn load(input: HistoryLoad<'_>) -> Result<HistorySlice, StoreError> {
                 budget.item_count += cached_items;
                 turns.push((*cached_turn).clone());
                 turn_bytes.push(*cached_bytes);
+                reused_terminal_turns += 1;
                 continue;
             }
             fallback_single = true;
@@ -161,6 +164,7 @@ pub(super) fn load(input: HistoryLoad<'_>) -> Result<HistorySlice, StoreError> {
         } else {
             load_turn_items(connection, &mut items_stmt, row, project_roots, &mut budget)?
         };
+        reused_live_items += loaded.reused_items;
 
         let capture_live = row.terminal_at.is_none() && loaded.more_before.is_none();
         turn.items = BoundedVec::new("historyPageItems", loaded.items)
@@ -201,6 +205,8 @@ pub(super) fn load(input: HistoryLoad<'_>) -> Result<HistorySlice, StoreError> {
             turns_bytes,
             turn_bytes,
             live_item_bytes,
+            reused_terminal_turns,
+            reused_live_items,
         },
     })
 }
@@ -290,5 +296,6 @@ fn load_turn_items(
         item_sizes,
         enriched,
         more_before,
+        reused_items: 0,
     })
 }

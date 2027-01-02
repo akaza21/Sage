@@ -11,15 +11,12 @@ use gpui::{
 };
 use gpui_component::highlighter::HighlightTheme;
 use gpui_component::{ActiveTheme as _, Theme, v_flex};
-use sage_core::error::AppResult;
-use sage_domain::editor::FileDiff;
 use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
 use sage_workbench_store::{CommittedChange, UiTheme};
 
 pub(crate) use sage_gpui_core::actions::DIFF_EDITOR_KEY_CONTEXT;
 pub use sage_gpui_core::actions::{NextChange, PreviousChange};
-use sage_gpui_core::runtime::BackendRuntime;
 use sage_gpui_core::state::{
     Comparison, EditorSideAt, EditorTab, EditorTabKind, WorkbenchState, short_oid,
 };
@@ -29,9 +26,11 @@ use super::code_options::{CodeOptions, shows_side_by_side};
 use super::comment_box::comment_enter_subscription;
 use super::diff_blocks::Undo;
 use super::diff_inline::render_diff_path_line;
-use super::diff_model::{MAX_DIFF_LINES, PreparedDiff};
-use super::diff_render::{DiffListChrome, render_diff_body_with_line_height};
+use super::diff_model::MAX_DIFF_LINES;
+use super::diff_patch::PreparedPatch;
+use super::diff_render::{DiffListChrome, render_patch_body_with_line_height};
 use super::diff_surface::{DiffHost, DiffSurface, NoteReader};
+use super::diff_syntax::DiffSyntax;
 use super::line_comment::LineComment;
 use super::path_bar::PathBar;
 use super::rail_git_graph_rows::ref_name;
@@ -40,7 +39,6 @@ use super::review_bar::{ReviewedChat, reviewed_chat};
 use sage_gpui_core::shell_shared::keybindings::DismissOverlay;
 use sage_gpui_core::theme::{DarkThemePreset, SagePalette};
 use sage_gpui_core::ui::copy_and_toast;
-use sage_gpui_core::ui::toast;
 
 pub(super) struct DiffTabView {
     pub(super) state: Entity<WorkbenchState>,
@@ -50,8 +48,7 @@ pub(super) struct DiffTabView {
     pub(super) resource: ResourceRef,
     pub(super) path_bar: Entity<PathBar>,
     pub(super) scope: Option<GitDiffScope>,
-    pub(super) diff: Option<Result<FileDiff, String>>,
-    pub(super) shared_diff: Option<Arc<FileDiff>>,
+    pub(super) patch: Option<Result<Arc<PreparedPatch>, String>>,
     pub(super) focus: FocusHandle,
     pub(super) question_focus: FocusHandle,
     pub(super) changes_can_be_used_alone: bool,
@@ -64,9 +61,12 @@ pub(super) struct DiffTabView {
     pub(super) side_by_side_setting: bool,
     pub(super) in_unfinished_reviews: bool,
     pub(super) needs_reload: bool,
+    pub(super) needs_rehighlight: bool,
     pub(super) max_lines: usize,
     pub(super) prepare_gen: u64,
     pub(super) prepare_task: Option<Task<()>>,
+    pub(super) syntax_gen: u64,
+    pub(super) syntax_task: Option<Task<()>>,
     pub(super) last_revisions: (u64, u64),
     pub(super) last_settings_rev: u64,
     pub(super) last_palette_sig: (UiTheme, DarkThemePreset),
@@ -77,7 +77,7 @@ pub(super) struct DiffTabView {
     pub(super) code_theme: Arc<HighlightTheme>,
     pub(super) reload_count: u64,
     pub(super) diff_task: Option<Task<()>>,
-    git_task: Option<Task<()>>,
+    pub(super) git_task: Option<Task<()>>,
     _subs: Vec<Subscription>,
 }
 
@@ -101,6 +101,8 @@ impl DiffTabView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        cx.on_release(|view, cx| view.release_for_eviction(cx))
+            .detach();
         let surface = DiffSurface::new("Add a line comment for agent…", window, cx);
         let comment_sub = comment_enter_subscription(&surface, window, cx);
         let state_sub = cx.observe(&state, |this, state, cx| {
@@ -140,8 +142,7 @@ impl DiffTabView {
             resource,
             path_bar,
             scope: initial.scope,
-            diff: None,
-            shared_diff: None,
+            patch: None,
             focus: cx.focus_handle(),
             question_focus: cx.focus_handle(),
             changes_can_be_used_alone: false,
@@ -154,9 +155,12 @@ impl DiffTabView {
             side_by_side_setting,
             in_unfinished_reviews: false,
             needs_reload: false,
+            needs_rehighlight: false,
             max_lines: MAX_DIFF_LINES,
             prepare_gen: 0,
             prepare_task: None,
+            syntax_gen: 0,
+            syntax_task: None,
             last_revisions,
             last_settings_rev,
             last_palette_sig,
@@ -172,6 +176,20 @@ impl DiffTabView {
         };
         this.reload(cx);
         this
+    }
+
+    pub(super) fn release_for_eviction(&mut self, cx: &App) {
+        self.diff_task = None;
+        self.prepare_task = None;
+        self.syntax_task = None;
+        self.patch = None;
+        self.surface.prepared = None;
+        self.surface.syntax = DiffSyntax::default();
+        self.state
+            .read(cx)
+            .runtime
+            .shared_diff_cache()
+            .release_unused();
     }
 
     pub(super) fn set_scope(&mut self, scope: Option<GitDiffScope>, cx: &mut Context<Self>) {
@@ -205,64 +223,6 @@ impl DiffTabView {
                 runtime.git_unstage(&pid, &resource)
             }
         });
-    }
-
-    pub(super) fn run_git(
-        &mut self,
-        done: &'static str,
-        cx: &mut Context<Self>,
-        operation: impl FnOnce(&BackendRuntime) -> AppResult<()> + Send + 'static,
-    ) {
-        if self.busy {
-            return;
-        }
-        let (load, runtime) = (self.diff_loader(), self.state.read(cx).runtime.clone());
-        let split_mode = self.split_mode && !self.shares_window;
-        let max_lines = self.max_lines;
-        let open_folds = self.surface.open_folds.clone();
-        self.reload_count = self.reload_count.saturating_add(1);
-        let load_seq = self.reload_count;
-        self.prepare_task = None;
-        let generation = self.next_prepare_gen();
-        self.busy = true;
-        self.git_task = Some(cx.spawn(async move |this, cx| {
-            let work = cx.background_spawn(async move {
-                operation(&runtime)?;
-                let loaded = load(&runtime);
-                let (shared, prepared) =
-                    PreparedDiff::prepare_loaded(&loaded.0, split_mode, max_lines, &open_folds);
-                AppResult::Ok((loaded, shared, prepared))
-            });
-            let outcome = work.await;
-            let _ = this.update(cx, |view, cx| {
-                view.busy = false;
-                view.git_task = None;
-                match outcome {
-                    Ok((loaded, shared, prepared)) => {
-                        let words = format!("{done} {}", view.resource.relative_path);
-                        toast(&view.state, words, false, cx);
-                        if view.reload_count == load_seq {
-                            if view.prepare_gen == generation {
-                                view.show_diff_with_prepared(loaded, shared, prepared, cx);
-                            } else {
-                                view.show_diff_with_prepared(loaded, shared, None, cx);
-                                view.rebuild_prepared(cx);
-                            }
-                        }
-                    }
-                    Err(err) => {
-                        let words = format!(
-                            "Could not change the files in Git: {}",
-                            err.public_message()
-                        );
-                        toast(&view.state, words, true, cx);
-                        view.reload(cx);
-                    }
-                }
-                cx.notify();
-            });
-        }));
-        cx.notify();
     }
 
     pub(super) fn is_unfinished(&self, cx: &App) -> bool {
@@ -365,7 +325,10 @@ impl DiffHost for DiffTabView {
 impl Render for DiffTabView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if std::mem::take(&mut self.needs_reload) {
+            self.needs_rehighlight = false;
             self.reload(cx);
+        } else if std::mem::take(&mut self.needs_rehighlight) {
+            self.rehighlight_only(cx);
         }
         self.follow_layout(cx);
         self.surface.focus_pending_comment(window, cx);
@@ -394,10 +357,10 @@ impl Render for DiffTabView {
             code_px: options.font_size,
             bottom_pad: 0.0,
         };
-        let content = render_diff_body_with_line_height(
+        let content = render_patch_body_with_line_height(
             self,
             cx.entity(),
-            self.diff.as_ref(),
+            self.patch.as_ref(),
             empty_msg,
             chrome,
             f32::from(options.line_height),

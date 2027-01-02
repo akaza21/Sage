@@ -25,6 +25,8 @@ pub struct PageSizeCache {
     pub turns_bytes: usize,
     pub turn_bytes: Vec<usize>,
     pub live_item_bytes: Vec<(String, usize)>,
+    pub reused_terminal_turns: usize,
+    pub reused_live_items: usize,
 }
 
 /// A loaded chat page paired with its exact encoded-JSON turn byte sizes.
@@ -56,6 +58,8 @@ impl MeasuredChatPage {
             turns_bytes,
             turn_bytes,
             live_item_bytes,
+            reused_terminal_turns: self.sizes.reused_terminal_turns,
+            reused_live_items: self.sizes.reused_live_items,
         };
         Ok(())
     }
@@ -92,6 +96,7 @@ pub(super) struct LoadedItems {
     pub(super) item_sizes: Vec<(String, usize)>,
     pub(super) enriched: bool,
     pub(super) more_before: Option<i64>,
+    pub(super) reused_items: usize,
 }
 
 pub(super) fn over_page(limit: usize) -> StoreError {

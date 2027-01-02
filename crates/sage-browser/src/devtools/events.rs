@@ -149,10 +149,30 @@ impl<R: Subscription> SubscriptionTable<R> {
             }
         }
     }
+
+    pub fn active_tab_count(&self) -> usize {
+        self.tabs.len()
+    }
+
+    pub fn is_attached(&self, label: &str) -> bool {
+        self.tabs.contains_key(label)
+    }
+
+    pub fn clear(&mut self) {
+        for (_, tab) in self.tabs.drain() {
+            tab.state.store(FAILED, Ordering::Release);
+            if let Ok(mut rings) = tab.rings.lock() {
+                rings.suspend();
+            }
+        }
+    }
 }
 
 pub fn ingest(rings: &Arc<Mutex<DiagnosticRings>>, event: &str, payload: &str) {
     if payload.len() > 65_536 {
+        return;
+    }
+    if rings.lock().is_ok_and(|rings| rings.is_suspended()) {
         return;
     }
     let Ok(value) = serde_json::from_str::<Value>(payload) else {
@@ -161,6 +181,9 @@ pub fn ingest(rings: &Arc<Mutex<DiagnosticRings>>, event: &str, payload: &str) {
     let Ok(mut rings) = rings.lock() else {
         return;
     };
+    if rings.is_suspended() {
+        return;
+    }
     match event {
         "Runtime.consoleAPICalled" => {
             let level = value["type"].as_str().unwrap_or("log");

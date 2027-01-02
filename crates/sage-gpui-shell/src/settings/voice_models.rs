@@ -31,11 +31,14 @@ fn render_model_row(
     palette: SagePalette,
     cx: &Context<SettingsView>,
 ) -> Div {
-    let voice = &view.state.read(cx).voice_state;
+    let state = view.state.read(cx);
+    let voice = &state.voice_state;
+    let loaded_model_id = state.runtime.voice_loaded_model_id();
     let probe = view.voice_probe.as_ref();
     let status = probe.and_then(|probe| probe.of(&model));
     let in_use = probe.and_then(|probe| probe.in_use(&view.voice_prefs.selected_model));
     let is_in_use = in_use == Some(model);
+    let is_loaded_in_ram = loaded_model_id.as_deref() == Some(model.id);
     let is_recommended = model == RECOMMENDED_VOICE_MODEL;
 
     let title = h_flex()
@@ -48,6 +51,18 @@ fn render_model_row(
         })
         .when(is_in_use, |row| {
             row.child(status_badge("In use", palette.diff_add_bg, palette.success))
+        })
+        .when(is_in_use, |row| {
+            let (label, bg, fg) = if is_loaded_in_ram {
+                (
+                    "Loaded in memory",
+                    palette.accent_surface,
+                    palette.accent_text,
+                )
+            } else {
+                ("Unloaded (idle)", palette.row_selected, palette.text_muted)
+            };
+            row.child(status_badge(label, bg, fg))
         });
     let progress = (voice.downloading == Some(model)).then(|| {
         let (ratio, label) = download_progress(voice);
@@ -143,6 +158,7 @@ fn model_buttons(
                 false,
                 palette,
                 cx.listener(move |this, _, _, cx| {
+                    this.state.read(cx).runtime.release_idle_voice_worker();
                     let id = model.id.to_owned();
                     this.change_voice_prefs("voice model", |p| p.selected_model = id, cx);
                 }),

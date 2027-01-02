@@ -1,7 +1,9 @@
 //! Background async loaders for scoped diffs, pinned apps, and Git status.
 
+use std::sync::Arc;
+
 use gpui::{
-    AnyElement, AppContext as _, Context, Div, Entity, InteractiveElement, IntoElement,
+    AnyElement, App, AppContext as _, Context, Div, Entity, InteractiveElement, IntoElement,
     ParentElement, Styled, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -17,6 +19,7 @@ use sage_gpui_core::state::{WorkbenchState, prompt_open_project_folder};
 use sage_gpui_core::theme::{SagePalette, ui_px};
 use sage_gpui_core::ui::tinted_icon;
 
+use super::diff_loader::load_agent_patch;
 use super::header_model::ChangeScope;
 use super::{AgentRightPane, CacheKey, MAX_DIFF_LINES};
 
@@ -75,31 +78,93 @@ fn scope_to_git(scope: ChangeScope) -> (Option<GitDiffScope>, u8) {
 }
 
 impl AgentRightPane {
+    pub(super) fn release_on_drop(&mut self, cx: &mut App) {
+        self.clear_diff_cache();
+        self.state
+            .read(cx)
+            .runtime
+            .shared_diff_cache()
+            .release_unused();
+        self.browser_hover.drop_all_thumbnails(cx);
+        self.rail_hover_prewarm.drop_predecoded(cx);
+        if let Some((_, Ok(mut preview))) = self.html_live.take() {
+            preview.clear_placeholder_thumb(cx);
+        }
+        self.media_live = None;
+        self.state.update(cx, |s, cx| s.html_thumb_cache.clear(cx));
+    }
+
+    pub(super) fn release_hidden_diff_cache(
+        &mut self,
+        state: &Entity<WorkbenchState>,
+        cx: &mut Context<Self>,
+    ) {
+        let s = state.read(cx);
+        let changes_visible = s.window_mode == sage_domain::chat::WorkbenchWindowMode::Agent
+            && s.right_pane_open
+            && s.right_pane_lens == sage_gpui_core::state::RightPaneLens::Changes;
+        if !changes_visible && self.diff_cache.is_some() && self.diff_surface.comment.is_none() {
+            let rt = s.runtime.clone();
+            self.clear_diff_cache();
+            rt.shared_diff_cache().release_unused();
+        }
+    }
+
     pub(super) fn clear_diff_cache(&mut self) {
-        let shown = self.diff_cache.take().and_then(|(_, diff)| diff.ok());
-        self.diff_surface.follow_comment(shown, None);
+        let shown = self.diff_cache.take().and_then(|(_, patch)| patch.ok());
+        self.diff_surface.follow_comment_patch(shown, None);
+        self.diff_prepare.cancel();
         self.diff_surface.set_prepared(None);
         self.diff_requested_key = None;
         self.diff_loading = false;
         self.diff_task = None;
     }
 
-    pub(super) fn sync_diff_prepared(&mut self, expanded: bool) {
+    pub(super) fn sync_diff_prepared(&mut self, expanded: bool, cx: &mut Context<Self>) {
         let split = self.effective_split(expanded);
         let is_open = expanded || !self.open_file.folded;
-        let diff = match &self.diff_cache {
-            Some((_, Ok(d))) if is_open && !d.binary && !d.hunks.is_empty() => Some(d),
+        let patch = match &self.diff_cache {
+            Some((_, Ok(p))) if is_open && !p.is_empty_or_binary() => Some(p),
             _ => None,
         };
-        let prepared = self.diff_surface.prepared.as_ref();
-        match diff {
-            Some(d) if prepared.is_none_or(|p| p.split != split) => {
-                let prep = PreparedDiff::build(d, split, MAX_DIFF_LINES);
-                self.diff_surface.set_prepared(Some(prep));
+        let Some(patch) = patch else {
+            self.diff_prepare.cancel();
+            if self.diff_surface.prepared.is_some() {
+                self.diff_surface.set_prepared(None);
             }
-            None if prepared.is_some() => self.diff_surface.set_prepared(None),
-            _ => {}
+            return;
+        };
+        if self
+            .diff_surface
+            .prepared
+            .as_ref()
+            .is_some_and(|p| p.split == split)
+        {
+            self.diff_prepare.cancel();
+            return;
         }
+        if self.diff_prepare.task.is_some() && self.diff_prepare.target_split == Some(split) {
+            return;
+        }
+        self.diff_prepare.cancel();
+        let generation = self.diff_prepare.generation;
+        self.diff_prepare.target_split = Some(split);
+        let patch = Arc::clone(patch);
+        self.diff_prepare.task = Some(cx.spawn(async move |this, cx| {
+            let prep = cx
+                .background_spawn(async move {
+                    PreparedDiff::project_hunks_only(&patch, split, MAX_DIFF_LINES)
+                })
+                .await;
+            let _ = this.update(cx, |pane, cx| {
+                if pane.diff_prepare.generation == generation {
+                    pane.diff_prepare.task = None;
+                    pane.diff_prepare.target_split = None;
+                    pane.diff_surface.set_prepared(Some(prep));
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     pub(super) fn sync_pinned_apps_async(&mut self, cx: &mut Context<Self>) {
@@ -135,6 +200,7 @@ impl AgentRightPane {
     pub(super) fn sync_active_diff(
         &mut self,
         changes: &[FileChange],
+        expanded: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -147,12 +213,12 @@ impl AgentRightPane {
             return;
         }
 
-        let (follow_latest, pid, revision, runtime, chat) = {
+        let (follow_latest, pid, revisions, runtime, chat) = {
             let s = self.state.read(cx);
             (
                 s.right_pane_follow_latest,
                 s.active_project.as_ref().map(|p| p.id.clone()),
-                s.git_revision,
+                (s.git_revision, s.editor_save_revision),
                 s.runtime.clone(),
                 match self.scope {
                     ChangeScope::ThisTurn => s
@@ -183,7 +249,7 @@ impl AgentRightPane {
             pid.clone(),
             resource.root_id.clone(),
             resource.relative_path.clone(),
-            revision,
+            revisions,
             scope_tag,
             chat.clone(),
         );
@@ -198,29 +264,46 @@ impl AgentRightPane {
             .is_some_and(|(k, _)| same_target_file(k, &key))
         {
             self.diff_cache = None;
+            self.diff_prepare.cancel();
             self.diff_surface.set_prepared(None);
         }
 
+        let initial_split = self.effective_split(expanded);
+        let project_now = expanded || !self.open_file.folded;
         self.diff_requested_key = Some(key.clone());
         self.diff_loading = true;
         self.diff_task = Some(cx.spawn(async move |this, cx| {
-            let result = cx.background_spawn(async move {
-                match &chat {
-                    Some(chat) => {
-                        let git = runtime.git_file_diff(&pid, &resource);
-                        runtime.chat_diff(&pid, chat, &resource, git).0
-                    }
-                    None => runtime.git_scoped_file_diff(&pid, &resource, git_scope),
-                }
-                .map_err(|err| err.public_message())
-            });
-            let result = result.await;
+            let (result, prepared) = cx
+                .background_spawn(async move {
+                    let result = load_agent_patch(
+                        &runtime,
+                        &pid,
+                        &resource,
+                        git_scope,
+                        revisions,
+                        chat.as_ref(),
+                    );
+                    let prepared = match &result {
+                        Ok(patch) if project_now && !patch.is_empty_or_binary() => Some(
+                            PreparedDiff::project_hunks_only(patch, initial_split, MAX_DIFF_LINES),
+                        ),
+                        _ => None,
+                    };
+                    (result, prepared)
+                })
+                .await;
             let _ = this.update(cx, |pane, cx| {
                 if pane.diff_requested_key.as_ref() == Some(&key) {
-                    let old = pane.diff_cache.take().and_then(|(_, diff)| diff.ok());
-                    pane.diff_surface.follow_comment(old, result.as_ref().ok());
+                    let old = pane.diff_cache.take().and_then(|(_, patch)| patch.ok());
+                    let next = result.as_ref().ok().map(|p| p.file_diff());
+                    pane.diff_surface.follow_comment_patch(old, next);
                     pane.diff_cache = Some((key, result));
-                    pane.diff_surface.prepared = None;
+                    pane.diff_prepare.cancel();
+                    let cur_expanded = pane.state.read(cx).right_pane_expanded;
+                    let cur_open = cur_expanded || !pane.open_file.folded;
+                    let cur_split = pane.effective_split(cur_expanded);
+                    let usable = prepared.filter(|p| cur_open && p.split == cur_split);
+                    pane.diff_surface.set_prepared(usable);
                     pane.diff_loading = false;
                     pane.diff_task = None;
                     cx.notify();
@@ -232,7 +315,7 @@ impl AgentRightPane {
     pub(super) fn refresh_changes(&mut self, cx: &mut Context<Self>) {
         self.diff_requested_key = None;
         if let Some((shown, _)) = &mut self.diff_cache {
-            shown.3 = u64::MAX;
+            shown.3 = (u64::MAX, u64::MAX);
         }
         self.open_popover = None;
         let s = self.state.read(cx);

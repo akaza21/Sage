@@ -1,4 +1,5 @@
-//! Credit-bounded remote PTY session registry, replay ring buffer, and orphan reaping.
+//! Credit-bounded remote PTY session registry, replay ring buffer, flow telemetry,
+//! per-handle write/resize coordination, and orphan reaping (`#1417`, `#1418`, `#1438`).
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -15,10 +16,50 @@ use crate::engine_state_types::{MAX_CREDIT_BYTES, TerminalStreamEvent};
 pub(crate) const MAX_PTY_REPLAY_BYTES: usize = 256 * 1024;
 const MAX_LAG_SNAPSHOT_BYTES: usize = 64 * 1024;
 
+/// Per-PTY flow-control telemetry counters (`#1418`).
+#[derive(Default)]
+pub(crate) struct PtyFlowStats {
+    pub(crate) starvation_events: AtomicU64,
+    pub(crate) credit_starvation_ms: AtomicU64,
+    pub(crate) bytes_sent: AtomicU64,
+}
+
+impl PtyFlowStats {
+    pub(crate) fn record_starvation(&self, elapsed: Duration) {
+        let ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
+        self.credit_starvation_ms.fetch_add(ms, Ordering::Relaxed);
+    }
+
+    pub(crate) fn snapshot(
+        &self,
+        discarded_replay_bytes: u64,
+        queued_replay_bytes: usize,
+    ) -> PtyFlowSnapshot {
+        PtyFlowSnapshot {
+            starvation_events: self.starvation_events.load(Ordering::Relaxed),
+            credit_starvation_ms: self.credit_starvation_ms.load(Ordering::Relaxed),
+            bytes_sent: self.bytes_sent.load(Ordering::Relaxed),
+            discarded_replay_bytes,
+            queued_replay_bytes,
+        }
+    }
+}
+
+/// Read-only snapshot of remote PTY flow-control and replay stats (`#1418`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PtyFlowSnapshot {
+    pub starvation_events: u64,
+    pub credit_starvation_ms: u64,
+    pub bytes_sent: u64,
+    pub discarded_replay_bytes: u64,
+    pub queued_replay_bytes: usize,
+}
+
 #[derive(Default)]
 pub(crate) struct PtyReplayRing {
     chunks: VecDeque<(u64, Vec<u8>)>,
     total_bytes: usize,
+    discarded_bytes: u64,
     latest_seq: u64,
 }
 
@@ -27,6 +68,10 @@ impl PtyReplayRing {
         self.latest_seq = self.latest_seq.max(stream_seq);
         let len = chunk.len();
         if len > MAX_PTY_REPLAY_BYTES {
+            self.discarded_bytes = self
+                .discarded_bytes
+                .saturating_add(self.total_bytes as u64)
+                .saturating_add((len - MAX_PTY_REPLAY_BYTES) as u64);
             self.chunks.clear();
             self.total_bytes = 0;
             let tail = chunk[len - MAX_PTY_REPLAY_BYTES..].to_vec();
@@ -39,6 +84,7 @@ impl PtyReplayRing {
                 break;
             };
             self.total_bytes = self.total_bytes.saturating_sub(old.len());
+            self.discarded_bytes = self.discarded_bytes.saturating_add(old.len() as u64);
         }
         self.total_bytes = self.total_bytes.saturating_add(len);
         self.chunks.push_back((stream_seq, chunk));
@@ -59,18 +105,48 @@ impl PtyReplayRing {
         (out, self.latest_seq, gap)
     }
 
+    /// Walks backwards from the newest chunks to copy at most `MAX_LAG_SNAPSHOT_BYTES`
+    /// directly without first duplicating the full 256 KiB replay ring (`#1418`).
     pub(crate) fn latest_snapshot(&self) -> Option<(u64, Vec<u8>)> {
         if self.chunks.is_empty() {
             return None;
         }
-        let mut combined = Vec::with_capacity(self.total_bytes.min(MAX_LAG_SNAPSHOT_BYTES));
-        for (_, chunk) in &self.chunks {
-            combined.extend_from_slice(chunk);
+        let target = self.total_bytes.min(MAX_LAG_SNAPSHOT_BYTES);
+        let mut remaining = target;
+        let mut start_idx = self.chunks.len();
+        let mut first_slice_offset = 0usize;
+        for (idx, (_, chunk)) in self.chunks.iter().enumerate().rev() {
+            start_idx = idx;
+            if chunk.len() >= remaining {
+                first_slice_offset = chunk.len() - remaining;
+                break;
+            }
+            remaining -= chunk.len();
         }
-        if combined.len() > MAX_LAG_SNAPSHOT_BYTES {
-            combined = combined.split_off(combined.len() - MAX_LAG_SNAPSHOT_BYTES);
+        let mut combined = Vec::with_capacity(target);
+        for (offset_idx, (_, chunk)) in self.chunks.iter().skip(start_idx).enumerate() {
+            let slice = if offset_idx == 0 {
+                &chunk[first_slice_offset..]
+            } else {
+                chunk.as_slice()
+            };
+            combined.extend_from_slice(slice);
         }
         Some((self.latest_seq, combined))
+    }
+
+    pub(crate) fn total_bytes(&self) -> usize {
+        self.total_bytes
+    }
+
+    pub(crate) fn discarded_bytes(&self) -> u64 {
+        self.discarded_bytes
+    }
+
+    pub(crate) fn clear_and_shrink(&mut self) {
+        self.chunks.clear();
+        self.chunks.shrink_to_fit();
+        self.total_bytes = 0;
     }
 }
 
@@ -121,6 +197,22 @@ pub(crate) struct RemotePtyEntry {
     pub(crate) replay: Arc<Mutex<PtyReplayRing>>,
     pub(crate) attached_clients: Arc<AtomicUsize>,
     pub(crate) detached_since: Arc<Mutex<Option<Instant>>>,
+    pub(crate) write_lock: Arc<tokio::sync::Mutex<()>>,
+    pub(crate) last_write_seq: Arc<AtomicU64>,
+    pub(crate) resize_lock: Arc<tokio::sync::Mutex<()>>,
+    pub(crate) pending_resize: Arc<Mutex<Option<(u16, u16)>>>,
+    pub(crate) flow_stats: Arc<PtyFlowStats>,
+}
+
+impl RemotePtyEntry {
+    pub(crate) fn close_and_release_buffers(&self) {
+        self.closed.store(true, Ordering::Release);
+        self.credit_notify.notify_waiters();
+        self.replay
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear_and_shrink();
+    }
 }
 
 pub(crate) struct AttachedTerminalStream {
@@ -224,8 +316,7 @@ impl TerminalStreamManager {
         let mut out = Vec::with_capacity(expired.len());
         for id in expired {
             if let Some(entry) = guard.remove(&id) {
-                entry.closed.store(true, Ordering::Release);
-                entry.credit_notify.notify_waiters();
+                entry.close_and_release_buffers();
                 out.push((id, entry.scope, entry.handle));
             }
         }
@@ -267,11 +358,35 @@ impl TerminalStreamManager {
         u32::try_from(guard.len()).unwrap_or(u32::MAX)
     }
 
+    pub(crate) fn total_replay_bytes(&self) -> usize {
+        let guard = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        guard
+            .values()
+            .map(|entry| {
+                entry
+                    .replay
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .total_bytes()
+            })
+            .sum()
+    }
+
+    pub(crate) fn flow_stats(&self, handle: u64) -> Option<PtyFlowSnapshot> {
+        let guard = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        let entry = guard.get(&handle)?;
+        let replay = entry.replay.lock().unwrap_or_else(PoisonError::into_inner);
+        Some(
+            entry
+                .flow_stats
+                .snapshot(replay.discarded_bytes(), replay.total_bytes()),
+        )
+    }
+
     pub(crate) fn clear_all(&self) {
         let mut guard = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
         for (_, entry) in guard.drain() {
-            entry.closed.store(true, Ordering::Release);
-            entry.credit_notify.notify_waiters();
+            entry.close_and_release_buffers();
         }
     }
 }

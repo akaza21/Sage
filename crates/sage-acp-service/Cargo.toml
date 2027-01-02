@@ -29,6 +29,7 @@ sage-domain.workspace = true
 sage-images.workspace = true
 sage-process.workspace = true
 sage-project.workspace = true
+sage-terminal.workspace = true
 sage-workbench-store.workspace = true
 sage-workspace.workspace = true
 serde.workspace = true
@@ -62,6 +63,11 @@ sage-workspace = { workspace = true, features = ["test-support"] }
 [[test]]
 name = "codex_first_send_contracts"
 path = "tests/codex_first_send_contracts.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "idle_lane_lifecycle_contracts"
+path = "tests/idle_lane_lifecycle_contracts.rs"
 required-features = ["test-support"]
 
 [features]

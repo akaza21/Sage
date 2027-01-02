@@ -38,6 +38,8 @@ pub(crate) struct RestoredLayout {
     pub selected_resource: Option<ResourceRef>,
 }
 
+type WorkspaceCache<'a> = HashMap<&'a str, Option<Workspace>>;
+
 pub(crate) fn restore_layout(
     connection: &rusqlite::Connection,
     project_id: &str,
@@ -47,7 +49,8 @@ pub(crate) fn restore_layout(
         .iter()
         .map(|root| (root.id.as_str(), root))
         .collect::<HashMap<_, _>>();
-    let tabs = load_tabs(connection, project_id, &root_map)?;
+    let mut workspaces: WorkspaceCache<'_> = HashMap::with_capacity(roots.len());
+    let tabs = load_tabs(connection, project_id, &root_map, &mut workspaces)?;
     let selection = connection.maybe(
         "SELECT active_tab_id, selected_root_id, selected_relative_path,
                 COALESCE(length(CAST(active_tab_id AS BLOB)), 0)
@@ -74,7 +77,7 @@ pub(crate) fn restore_layout(
         configured_root
             .zip(selected_relative_path)
             .and_then(|(root, relative_path)| {
-                validate_path(root, &relative_path).ok()?;
+                validate_path_cached(root, &relative_path, &mut workspaces).ok()?;
                 Some(ResourceRef {
                     root_id: root.id.clone(),
                     relative_path,
@@ -106,13 +109,15 @@ pub(crate) fn validate_resource_for_project(
         .ok_or_else(|| {
             AppError::InvalidRequest("layout resource root does not belong to its project".into())
         })?;
-    validate_path(&root, relative_path)
+    let mut workspaces: WorkspaceCache<'_> = HashMap::with_capacity(1);
+    validate_path_cached(&root, relative_path, &mut workspaces)
 }
 
-fn load_tabs(
+fn load_tabs<'a>(
     connection: &rusqlite::Connection,
     project_id: &str,
-    roots: &HashMap<&str, &RootRecord>,
+    roots: &HashMap<&'a str, &'a RootRecord>,
+    workspaces: &mut WorkspaceCache<'a>,
 ) -> AppResult<Vec<WorkbenchTab>> {
     let row_limit = MAX_RESTORED_TABS as i64 + 1;
     let (count, bytes): (i64, i64) = connection.one(
@@ -135,10 +140,9 @@ fn load_tabs(
             "persisted tabs exceed restore count or byte limits".into(),
         ));
     }
-    let tabs = connection
-        .rows(
-            &format!(
-                "SELECT w.id, w.kind, w.title, w.position, w.pinned, w.dirty, w.status,
+    let raw_tabs = connection.rows(
+        &format!(
+            "SELECT w.id, w.kind, w.title, w.position, w.pinned, w.dirty, w.status,
                 CASE
                   WHEN w.kind = 'chat' THEN COALESCE(c.updated_at, w.updated_at)
                   ELSE w.updated_at
@@ -150,35 +154,37 @@ fn load_tabs(
          LEFT JOIN chats c ON c.project_id = ct.project_id AND c.id = ct.chat_id
          WHERE w.project_id = ?1
          ORDER BY w.position LIMIT ?2",
-                crate::chat_queries::CHAT_FINISHED_AT
-            ),
-            params![project_id, row_limit],
-            |row| {
-                let tab = WorkbenchTab {
-                    id: row.get(0)?,
-                    kind: row.get(1)?,
-                    title: row.get(2)?,
-                    position: row.get(3)?,
-                    pinned: row.get(4)?,
-                    dirty: row.get(5)?,
-                    status: row.get(6)?,
-                    updated_at: admit_tab_updated_at(row.get(7)?),
-                    finished_at: admit_tab_updated_at(row.get(8)?),
-                    ..WorkbenchTab::default()
-                };
-                Ok((tab, row.get::<_, String>(9)?))
-            },
-        )?
-        .into_iter()
-        .map(|(tab, metadata)| restore_tab(project_id, roots, tab, &metadata))
-        .collect::<AppResult<Vec<_>>>()?;
+            crate::chat_queries::CHAT_FINISHED_AT
+        ),
+        params![project_id, row_limit],
+        |row| {
+            let tab = WorkbenchTab {
+                id: row.get(0)?,
+                kind: row.get(1)?,
+                title: row.get(2)?,
+                position: row.get(3)?,
+                pinned: row.get(4)?,
+                dirty: row.get(5)?,
+                status: row.get(6)?,
+                updated_at: admit_tab_updated_at(row.get(7)?),
+                finished_at: admit_tab_updated_at(row.get(8)?),
+                ..WorkbenchTab::default()
+            };
+            Ok((tab, row.get::<_, String>(9)?))
+        },
+    )?;
+    let mut tabs = Vec::with_capacity(raw_tabs.len());
+    for (tab, metadata) in raw_tabs {
+        tabs.push(restore_tab(project_id, roots, workspaces, tab, &metadata)?);
+    }
     validate_tab_projection(&tabs)?;
-    prune_missing_clean_file_tabs(connection, project_id, roots, tabs)
+    prune_missing_clean_file_tabs(connection, project_id, roots, workspaces, tabs)
 }
 
-fn restore_tab(
+fn restore_tab<'a>(
     project_id: &str,
-    roots: &HashMap<&str, &RootRecord>,
+    roots: &HashMap<&'a str, &'a RootRecord>,
+    workspaces: &mut WorkspaceCache<'a>,
     mut tab: WorkbenchTab,
     metadata: &str,
 ) -> AppResult<WorkbenchTab> {
@@ -204,11 +210,15 @@ fn restore_tab(
     if let Some(repository) = &tab.repository {
         let root = root(&repository.root_id)?;
         if !repository.relative_path.is_empty() {
-            validate_path(root, &repository.relative_path)?;
+            validate_path_cached(root, &repository.relative_path, workspaces)?;
         }
     }
     if let Some(resource) = &tab.resource {
-        validate_path(root(&resource.root_id)?, &resource.relative_path)?;
+        validate_path_cached(
+            root(&resource.root_id)?,
+            &resource.relative_path,
+            workspaces,
+        )?;
     }
     if tab.kind == "browser" {
         let text = |name| metadata.get(name).and_then(Value::as_str);
@@ -227,10 +237,11 @@ fn parsed<T>(value: serde_json::Result<T>) -> AppResult<T> {
     value.map_err(|error| AppError::InvalidRequest(error.to_string()))
 }
 
-fn prune_missing_clean_file_tabs(
+fn prune_missing_clean_file_tabs<'a>(
     connection: &rusqlite::Connection,
     project_id: &str,
-    roots: &HashMap<&str, &RootRecord>,
+    roots: &HashMap<&'a str, &'a RootRecord>,
+    workspaces: &mut WorkspaceCache<'a>,
     tabs: Vec<WorkbenchTab>,
 ) -> AppResult<Vec<WorkbenchTab>> {
     if !tabs.iter().any(|tab| tab.kind == "file" && !tab.dirty) {
@@ -243,27 +254,20 @@ fn prune_missing_clean_file_tabs(
             |row| <(String, String)>::try_from(row),
         )
         .map(HashSet::<_>::from_iter)?;
-    let mut workspaces: HashMap<&str, Option<Workspace>> = HashMap::new();
     let mut retained = Vec::with_capacity(tabs.len());
     for tab in tabs {
         if tab.kind == "file"
             && !tab.dirty
             && let Some(resource) = tab.resource.as_ref()
             && !buffered.contains(&(resource.root_id.clone(), resource.relative_path.clone()))
-            && let Some(root) = roots.get(resource.root_id.as_str())
+            && let Some(root) = roots.get(resource.root_id.as_str()).copied()
+            && let Some(workspace) = cached_workspace(root, workspaces)
+            && matches!(
+                workspace.root().join(&resource.relative_path).try_exists(),
+                Ok(false)
+            )
         {
-            let workspace = workspaces.entry(root.id.as_str()).or_insert_with(|| {
-                Workspace::open_registered_root(&root.project_id, &root.id, &root.absolute_path)
-                    .ok()
-            });
-            if let Some(workspace) = workspace.as_ref()
-                && matches!(
-                    workspace.root().join(&resource.relative_path).try_exists(),
-                    Ok(false)
-                )
-            {
-                continue;
-            }
+            continue;
         }
         retained.push(tab);
     }
@@ -274,11 +278,25 @@ fn admit_tab_updated_at(value: Option<i64>) -> Option<i64> {
     value.filter(|stamp| *stamp > 0)
 }
 
-fn validate_path(root: &RootRecord, relative_path: &str) -> AppResult<()> {
+fn cached_workspace<'a, 'b>(
+    root: &'a RootRecord,
+    workspaces: &'b mut WorkspaceCache<'a>,
+) -> Option<&'b Workspace> {
+    workspaces
+        .entry(root.id.as_str())
+        .or_insert_with(|| {
+            Workspace::open_registered_root(&root.project_id, &root.id, &root.absolute_path).ok()
+        })
+        .as_ref()
+}
+
+fn validate_path_cached<'a>(
+    root: &'a RootRecord,
+    relative_path: &str,
+    workspaces: &mut WorkspaceCache<'a>,
+) -> AppResult<()> {
     validate_contract_path(relative_path, false)?;
-    let Ok(workspace) =
-        Workspace::open_registered_root(&root.project_id, &root.id, &root.absolute_path)
-    else {
+    let Some(workspace) = cached_workspace(root, workspaces) else {
         return Ok(());
     };
     if workspace.root().join(relative_path).try_exists()? {

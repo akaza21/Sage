@@ -1,6 +1,6 @@
 //! Native GPUI Radar, Candlestick, and Sankey chart builders for Tier 1 Widgets v2.
 
-use std::collections::HashMap;
+use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Bounds, Corners, ElementId, Hsla, IntoElement, Pixels, Point, SharedString,
@@ -8,12 +8,12 @@ use gpui::{
 };
 use gpui_component::chart::{CandlestickChart, RadarChart};
 use gpui_component::plot::label::{TEXT_GAP, TEXT_SIZE, Text, truncate_text_to_width};
-use gpui_component::plot::shape::{Sankey, SankeyGraph, SankeyLink, sankey_link_path};
+use gpui_component::plot::shape::{SankeyGraph, sankey_link_path};
 use gpui_component::plot::tooltip::{PlotHover, Tooltip, TooltipState};
 use gpui_component::plot::{Plot, PlotElement, PlotLabel, origin_point};
 use sage_core::widget_spec::ChartSeries;
 
-use super::line_area::align_series_rows;
+use super::chart_cache::{CachedChartSnapshot, CachedSankeyData};
 use super::nodes::Painter;
 use super::state::format_compact_number;
 
@@ -27,9 +27,13 @@ struct Candle {
 }
 
 impl Painter<'_> {
-    pub(super) fn radar(&self, filled: &[(&ChartSeries, Hsla)], key: &str) -> AnyElement {
-        let refs: Vec<&ChartSeries> = filled.iter().map(|(s, _)| *s).collect();
-        let rows = align_series_rows(&refs);
+    pub(super) fn radar(&self, snap: &CachedChartSnapshot, key: &str) -> AnyElement {
+        let rows: Vec<(String, Vec<Option<f64>>)> = snap
+            .plot_data
+            .aligned_rows
+            .iter()
+            .map(|r| (r.label.clone(), r.values.clone()))
+            .collect();
         let shade = if self.p.is_dark { 0.28 } else { 0.20 };
         let chart = RadarChart::new(rows)
             .id(SharedString::from(format!("widget-radar-{key}")))
@@ -38,15 +42,16 @@ impl Painter<'_> {
             .grid(true)
             .dot()
             .appear(false);
-        filled
+        snap.series_names
             .iter()
+            .zip(snap.series_colors.iter().copied())
             .enumerate()
-            .fold(chart, |chart, (place, (series, color))| {
+            .fold(chart, |chart, (place, (name, color))| {
                 chart
                     .value(move |(_, values)| values[place].unwrap_or(0.0))
-                    .stroke(*color)
+                    .stroke(color)
                     .fill(color.opacity(shade))
-                    .name(series.name.clone())
+                    .name(name.to_string())
             })
             .into_any_element()
     }
@@ -81,59 +86,29 @@ impl Painter<'_> {
         })
     }
 
-    pub(super) fn sankey(&self, series: &ChartSeries, key: &str) -> Option<AnyElement> {
-        let mut nodes: Vec<(String, Hsla)> = Vec::new();
-        let mut index_of: HashMap<String, usize> = HashMap::new();
-        let mut links: Vec<SankeyLink> = Vec::new();
-        let mut intern = |name: &str| -> usize {
-            if let Some(&idx) = index_of.get(name) {
-                return idx;
-            }
-            let idx = nodes.len();
-            let color = self.palette_color(idx);
-            nodes.push((name.to_owned(), color));
-            index_of.insert(name.to_owned(), idx);
-            idx
-        };
-        for pt in &series.data {
-            let Some(target) = pt.target.as_deref() else {
-                continue;
-            };
-            if pt.value <= 0.0 || target == pt.label {
-                continue;
-            }
-            let src = intern(&pt.label);
-            let dst = intern(target);
-            links.push(SankeyLink::new(src, dst, pt.value));
+    pub(super) fn sankey(&self, data: Arc<CachedSankeyData>, key: &str) -> AnyElement {
+        SankeyPlot {
+            id: SharedString::from(format!("widget-sankey-{key}")).into(),
+            data,
+            label_color: self.p.text_secondary,
+            value_color: self.p.text_muted,
+            link_opacity: if self.p.is_dark { 0.44 } else { 0.36 },
+            graph: None,
+            side_margin: 64.0,
+            hovered: None,
         }
-        (!links.is_empty()).then(|| {
-            SankeyPlot {
-                id: SharedString::from(format!("widget-sankey-{key}")).into(),
-                nodes,
-                links,
-                label_color: self.p.text_secondary,
-                value_color: self.p.text_muted,
-                link_opacity: if self.p.is_dark { 0.44 } else { 0.36 },
-                graph: None,
-                side_margin: 64.0,
-                hovered: None,
-            }
-            .into_any_element()
-        })
+        .into_any_element()
     }
 }
 
-/// Native GPUI Sankey plot using `gpui_base::plot::shape::Sankey`.
-/// Renders ribbons at `bounds.origin` (working around `gpui_component::chart::SankeyChart`
-/// passing `Point::default()` to `sankey_link_path`).
+/// Native GPUI Sankey plot using cached `Arc<SankeyGraph>` geometry across hover frames (`#1392`).
 struct SankeyPlot {
     id: ElementId,
-    nodes: Vec<(String, Hsla)>,
-    links: Vec<SankeyLink>,
+    data: Arc<CachedSankeyData>,
     label_color: Hsla,
     value_color: Hsla,
     link_opacity: f32,
-    graph: Option<SankeyGraph>,
+    graph: Option<Arc<SankeyGraph>>,
     side_margin: f32,
     hovered: Option<usize>,
 }
@@ -163,24 +138,13 @@ impl Plot for SankeyPlot {
     ) -> Vec<AnyElement> {
         let w = bounds.size.width.as_f32();
         let h = bounds.size.height.as_f32();
-        if w < 60.0 || h < 40.0 || self.nodes.is_empty() || self.links.is_empty() {
-            self.graph = None;
-            return Vec::new();
+        match self.data.layout_for_size(w, h) {
+            Some((side, graph)) => {
+                self.side_margin = side;
+                self.graph = Some(graph);
+            }
+            None => self.graph = None,
         }
-        let side = (w * 0.22).clamp(52.0, 84.0);
-        let top = TEXT_SIZE * 2.0 + TEXT_GAP * 2.0;
-        self.side_margin = side;
-        self.graph = Sankey::new()
-            .node_width(10.0)
-            .node_padding(14.0)
-            .extent(
-                side,
-                top,
-                (w - side).max(side + 40.0),
-                (h - 8.0).max(top + 20.0),
-            )
-            .layout(self.nodes.len(), &self.links)
-            .ok();
         Vec::new()
     }
 
@@ -208,8 +172,8 @@ impl Plot for SankeyPlot {
                 Some(_) => self.link_opacity * 0.32,
                 None => self.link_opacity,
             };
-            let c0 = self.nodes[link.source].1.opacity(alpha);
-            let c1 = self.nodes[link.target].1.opacity(alpha);
+            let c0 = self.data.nodes[link.source].1.opacity(alpha);
+            let c1 = self.data.nodes[link.target].1.opacity(alpha);
             window.paint_path(
                 path,
                 linear_gradient(90.0, linear_color_stop(c0, 0.0), linear_color_stop(c1, 1.0)),
@@ -225,14 +189,13 @@ impl Plot for SankeyPlot {
                 origin_point(px(node.x0), px(node.y0), bounds.origin),
                 origin_point(px(node.x1), px(node.y1), bounds.origin),
             );
-            let (name, color) = &self.nodes[node.index];
+            let (name, color) = &self.data.nodes[node.index];
             window.paint_quad(fill(rect, *color).corner_radii(Corners::all(px(3.0))));
             let val: SharedString = format_compact_number(node.value, Some(1)).into();
-            let raw_name = SharedString::from(name.clone());
             let mid_y = ((node.y0 + node.y1) * 0.5).clamp(line_h, (h - line_h).max(line_h));
             if node.layer == 0 {
                 let max_w = (side - 8.0).max(16.0);
-                let shown = truncate_text_to_width(&raw_name, font_size, max_w, window);
+                let shown = truncate_text_to_width(name, font_size, max_w, window);
                 let x = (node.x0 - 6.0).max(2.0);
                 labels.push(
                     Text::new(shown, point(x, mid_y - line_h), self.label_color)
@@ -243,7 +206,7 @@ impl Plot for SankeyPlot {
                 );
             } else if node.layer == max_layer {
                 let max_w = (side - 8.0).max(16.0);
-                let shown = truncate_text_to_width(&raw_name, font_size, max_w, window);
+                let shown = truncate_text_to_width(name, font_size, max_w, window);
                 let x = node.x1 + 6.0;
                 labels.push(
                     Text::new(shown, point(x, mid_y - line_h), self.label_color)
@@ -254,7 +217,7 @@ impl Plot for SankeyPlot {
             } else {
                 let cx_pos = (node.x0 + node.x1) * 0.5;
                 let max_w = (2.0 * cx_pos.min(w - cx_pos)).max(24.0);
-                let shown = truncate_text_to_width(&raw_name, font_size, max_w, window);
+                let shown = truncate_text_to_width(name, font_size, max_w, window);
                 let y = (node.y0 - line_h * 2.0).max(2.0);
                 labels.push(
                     Text::new(val, point(cx_pos, y), self.value_color).align(TextAlign::Center),
@@ -296,7 +259,7 @@ impl Plot for SankeyPlot {
     ) -> Option<AnyElement> {
         let graph = self.graph.as_ref()?;
         let node = graph.nodes.iter().find(|n| n.index == state.index)?;
-        let (name, color) = self.nodes.get(state.index)?;
+        let (name, color) = self.data.nodes.get(state.index)?;
         let val = format_compact_number(node.value, Some(1));
         Some(
             Tooltip::new(cursor, bounds.size)

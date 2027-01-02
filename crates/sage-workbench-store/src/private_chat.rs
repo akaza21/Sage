@@ -94,12 +94,18 @@ fn insert_in(
         [],
         |row| row.try_into(),
     )?;
-    if (chat.is_some() && chats >= LIMITS.durable.chats_global as i64)
-        || private > MAX_PRIVATE_PROJECTS
-    {
-        return Err(AppError::ResourceLimit(
-            "Sage is full. Delete a thread you no longer need, then try again.".into(),
-        ));
+    if chat.is_some() && chats >= LIMITS.durable.chats_global as i64 {
+        return Err(AppError::ResourceLimit(format!(
+            "Sage is full. It can hold {} threads, archived ones included. \
+             Delete a thread you no longer need, then try again.",
+            LIMITS.durable.chats_global
+        )));
+    }
+    if private > MAX_PRIVATE_PROJECTS {
+        return Err(AppError::ResourceLimit(format!(
+            "Private Chat storage reached its {MAX_PRIVATE_PROJECTS}-workspace limit. \
+             Resolve pending folder cleanup and try again."
+        )));
     }
     let now = now_millis();
     let root = Uuid::new_v4().to_string();
@@ -193,21 +199,12 @@ pub fn set_project(
     drop(storage);
     match result {
         Ok((target_id, moved)) => {
-            for chat_id in &moved {
-                if let Err(err) =
-                    database
-                        .artifacts()
-                        .move_chat(&current.project_id, &target_id, chat_id)
-                {
-                    tracing::warn!(
-                        source_project = %current.project_id,
-                        target_project = %target_id,
-                        chat_id = %chat_id,
-                        error = %err,
-                        "failed to move artifacts with chat"
-                    );
-                }
-            }
+            crate::chat::move_chat::move_sidecars(
+                database,
+                &current.project_id,
+                &target_id,
+                &moved,
+            );
             cleanup_empty(database);
             Ok(())
         }

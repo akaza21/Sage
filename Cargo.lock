@@ -6602,6 +6602,7 @@ dependencies = [
  "sage-images",
  "sage-process",
  "sage-project",
+ "sage-terminal",
  "sage-test-support",
  "sage-workbench-store",
  "sage-workspace",
@@ -6621,10 +6622,12 @@ name = "sage-acp-store"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "flate2",
  "libc",
  "rusqlite",
  "sage-acp-core",
  "sage-acp-protocol",
+ "sage-acp-store",
  "sage-core",
  "sage-db",
  "sage-domain",
@@ -6776,11 +6779,13 @@ dependencies = [
 name = "sage-core"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
  "thiserror 2.0.19",
  "tokio",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6791,6 +6796,7 @@ dependencies = [
  "sage-core",
  "sage-images",
  "sage-test-support",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -6874,6 +6880,7 @@ name = "sage-gpui-chat"
 version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
+ "base64 0.22.1",
  "gpui-component",
  "gpui-kit-assets",
  "gpui-pre",
@@ -6889,6 +6896,7 @@ dependencies = [
  "sage-gpui-diagrams",
  "sage-host-protocol",
  "sage-repo-state",
+ "sage-resource-monitor",
  "sage-terminal",
  "sage-test-support",
  "sage-ui-model",
@@ -6965,6 +6973,8 @@ dependencies = [
  "sage-core",
  "sage-domain",
  "sage-gpui-core",
+ "sage-host-protocol",
+ "sage-resource-monitor",
  "sage-test-support",
  "sage-workbench-store",
  "serde_json",
@@ -6992,6 +7002,7 @@ dependencies = [
  "sage-host-protocol",
  "sage-lsp",
  "sage-repo-state",
+ "sage-resource-monitor",
  "sage-test-support",
  "sage-ui-model",
  "sage-workbench-store",
@@ -7262,8 +7273,10 @@ dependencies = [
 name = "sage-resource-monitor"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "serde",
  "sysinfo 0.38.4",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

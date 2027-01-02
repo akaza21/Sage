@@ -291,3 +291,44 @@ pub(super) fn render_html_spatial_overlay(
         .children(export_bar)
         .into_any_element()
 }
+
+pub(super) fn render_html_live_page(
+    pane: &mut AgentRightPane,
+    sel: &ChatArtifact,
+    active_version: u32,
+    p: &SagePalette,
+    cx: &Context<AgentRightPane>,
+) -> AnyElement {
+    use super::artifact_writing::{render_reading, render_unsaved_text};
+    use sage_gpui_diagrams::mermaid::viewers::render_html_preview;
+
+    let live = match &pane.html_live {
+        Some((_, Ok(preview))) => Ok(preview),
+        Some((_, Err(reason))) => Err(reason.as_str()),
+        None => Err("Sandboxed preview is not running."),
+    };
+    let html = render_html_preview(&format!("rp-art-v-{}", sel.id), live, p, cx);
+    let is_drawn = live.map_or(true, |preview| preview.shows_page(cx));
+    let code = pane.reading.keeps_code_until(is_drawn).then(|| {
+        let text = render_unsaved_text(pane, sel, p);
+        let code = render_reading(pane, text, None, p);
+        div()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(p.window)
+            .child(code)
+    });
+    let scroll = match &pane.html_live {
+        Some((_, Ok(preview))) => preview.scroll_offset(cx),
+        _ => (0.0, 0.0),
+    };
+    let spatial = render_html_spatial_overlay(pane, sel, active_version, scroll, p, cx);
+    div()
+        .size_full()
+        .relative()
+        .child(html)
+        .children(code)
+        .child(spatial)
+        .into_any_element()
+}

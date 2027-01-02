@@ -15,6 +15,7 @@ pub mod encoded_len;
 pub mod error;
 pub mod files;
 pub mod limits;
+pub mod perf_trace;
 pub mod profile_dir;
 pub mod rt;
 pub mod sync;

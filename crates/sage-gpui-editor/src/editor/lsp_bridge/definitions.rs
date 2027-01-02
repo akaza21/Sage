@@ -96,18 +96,28 @@ pub(in crate::editor) struct UnsavedCopy {
     pub(in crate::editor) task: Option<Task<()>>,
     pub(in crate::editor) exists: bool,
     pub(in crate::editor) told_failure: Option<String>,
+    pub(in crate::editor) persisted_content_rev: Option<u64>,
+    pub(in crate::editor) in_flight_write:
+        Option<(u64, tokio::sync::watch::Receiver<Option<bool>>)>,
 }
 
 impl UnsavedCopy {
-    pub(in crate::editor) fn loaded(&mut self, revision: u64, exists: bool) {
+    pub(in crate::editor) fn loaded(&mut self, revision: u64, exists: bool, content_rev: u64) {
         self.latest_revision.fetch_max(revision, Ordering::AcqRel);
         self.exists = exists;
+        self.persisted_content_rev = exists.then_some(content_rev);
+        self.in_flight_write = None;
     }
 
     pub(in crate::editor) fn next_revision(&mut self) -> u64 {
         self.task = None;
         self.waiting_since = None;
+        self.in_flight_write = None;
         self.latest_revision.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    pub(in crate::editor) fn invalidate_persisted(&mut self) {
+        self.persisted_content_rev = None;
     }
 }
 

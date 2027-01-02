@@ -37,10 +37,10 @@ impl TicketStore {
         ticket
     }
 
-    pub(crate) fn is_valid(&mut self, ticket: &str) -> bool {
+    pub(crate) fn device_for(&mut self, ticket: &str) -> Option<String> {
         let now = Instant::now();
         self.0.retain(|_, ticket| ticket.expires_at > now);
-        self.0.contains_key(ticket)
+        self.0.get(ticket).map(|entry| entry.device.clone())
     }
 
     pub(crate) fn redeem(&mut self, ticket: &str) -> Option<String> {
@@ -86,5 +86,43 @@ pub(crate) fn end_terminals_of_forgotten(state: &DaemonState) {
         if paired.iter().all(|entry| entry.token_sha256 != device) {
             state.engine.close_terminals_of_device(&device);
         }
+    }
+}
+
+/// Binds a Tailscale HTTP `/sage/v1/attachments` upload to the authenticated device's WS
+/// `client_id` (or device-scoped fallback when no WS session is open yet), rejecting
+/// cross-device `X-Sage-Client-Id` spoofing with `403` (`#1416`).
+pub(crate) fn resolve_attachment_owner(
+    state: &DaemonState,
+    device: &str,
+    requested_client_id: Option<String>,
+) -> Result<String, (u16, &'static str)> {
+    let clients = state
+        .clients
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(raw_cid) = requested_client_id {
+        let cid = raw_cid.trim();
+        let valid =
+            !cid.is_empty() && cid.len() <= 128 && cid.bytes().all(|b| b.is_ascii_graphic());
+        if !valid {
+            return Err((400, "invalid X-Sage-Client-Id"));
+        }
+        if clients
+            .get(cid)
+            .is_some_and(|h| h.device.as_deref() != Some(device))
+        {
+            return Err((403, "client id does not match authenticated device"));
+        }
+        return Ok(cid.to_owned());
+    }
+    let mut matching = clients
+        .iter()
+        .filter(|(_, h)| h.device.as_deref() == Some(device))
+        .map(|(cid, _)| cid.clone());
+    match (matching.next(), matching.next()) {
+        (Some(single), None) => Ok(single),
+        (Some(_), Some(_)) => Err((400, "X-Sage-Client-Id required for multiple sessions")),
+        (None, _) => Ok(format!("tailscale-device:{device}")),
     }
 }

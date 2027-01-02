@@ -97,20 +97,27 @@ impl CodeDocument {
             return;
         };
         let encoding = self.next_encoding.take().unwrap_or(self.encoding);
-        let request = BufferRebaseRequest {
-            resource: file.clone(),
-            expected_disk: base,
-            line_ending: self.doc_line_ending.clone(),
-            encoding,
-            content: self.text.to_string(),
-            revision: self.copy.next_revision(),
-        };
+        let captured = self.capture_revision();
+        let line_ending = self.doc_line_ending.clone();
+        let revision = self.copy.next_revision();
+        let target_file = file.clone();
         let saved_edit_seq = self.edit_seq;
         self.saving = true;
         self.disk_sync_task = None;
         self.save_task = Some(cx.spawn(async move |this, cx| {
-            let saved = cx
-                .background_spawn(async move { runtime.save_editor_text_as(&project_id, request) })
+            let (saved, submitted) = cx
+                .background_spawn(async move {
+                    let content = super::snapshot_cache::materialize_rope_snapshot(&captured);
+                    let request = BufferRebaseRequest {
+                        resource: target_file,
+                        expected_disk: base,
+                        line_ending,
+                        encoding,
+                        content: content.to_string(),
+                        revision,
+                    };
+                    (runtime.save_editor_text_as(&project_id, request), content)
+                })
                 .await;
             let _ = this.update(cx, |document, cx| {
                 document.saving = false;
@@ -120,8 +127,16 @@ impl CodeDocument {
                 match saved {
                     Ok(saved) if saved.outcome != "conflict" => {
                         document.encoding = encoding;
+                        let saved_to = file.clone();
                         document.move_to(file, cx);
-                        document.apply_save_outcome(Ok(saved), saved_edit_seq, reason, cx);
+                        document.apply_save_outcome(
+                            Ok(sage_gpui_core::runtime::EditorSaveOutcome::Full(saved)),
+                            &saved_to,
+                            submitted,
+                            saved_edit_seq,
+                            reason,
+                            cx,
+                        );
                         document.keep_copy_soon(cx);
                         if let Some(next) = next_save.filter(|_| document.dirty) {
                             document.save(next, cx);

@@ -11,8 +11,9 @@ use sage_gpui_core::state::{DiagramCacheHooks, LightboxImageItem, WorkbenchState
 
 use super::hit_index::DiagramHitIndex;
 use super::{
-    CachedDiagram, DiagramId, DiagramTextOverlay, ViewportDrawing, ViewportKey, ViewportRasterSpec,
-    clear_parsed_svg_cache, viewport_raster_pool_bytes,
+    CachedDiagram, DiagramId, DiagramTextOverlay, LIGHTBOX_STAGE_ID, LightboxRasterRequest,
+    ViewportKey, ViewportRasterSpec, clear_parsed_svg_cache, release_viewport_raster,
+    request_lightbox_viewport_raster, viewport_raster_pool_bytes,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -49,18 +50,35 @@ pub struct LightboxHiResDiagram {
     pub diagram: CachedDiagram,
 }
 
-#[derive(Default)]
+static NEXT_LIGHTBOX_STAGE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 pub struct LightboxHiResCache {
     pub current: Option<LightboxHiResDiagram>,
+    stage_id: String,
+}
+
+impl Default for LightboxHiResCache {
+    fn default() -> Self {
+        let id = NEXT_LIGHTBOX_STAGE_ID.fetch_add(1, Ordering::Relaxed);
+        Self {
+            current: None,
+            stage_id: format!("{LIGHTBOX_STAGE_ID}-{id}"),
+        }
+    }
 }
 
 impl Global for LightboxHiResCache {}
 
 fn on_lightbox_forget(cx: &mut App) {
-    let old = cx
-        .has_global::<LightboxHiResCache>()
-        .then(|| cx.global_mut::<LightboxHiResCache>().current.take())
-        .flatten();
+    let (stage_id, old) = if cx.has_global::<LightboxHiResCache>() {
+        let cache = cx.global_mut::<LightboxHiResCache>();
+        (Some(cache.stage_id.clone()), cache.current.take())
+    } else {
+        (None, None)
+    };
+    if let Some(stage_id) = stage_id {
+        release_viewport_raster(&stage_id, cx);
+    }
     if let Some(old) = old {
         drop_render_image(old.diagram.render_image, cx);
     }
@@ -96,11 +114,14 @@ pub fn set_lightbox_hi_res(
         drop_render_image(drawn.diagram.render_image, cx);
         return;
     }
+    let incoming = Arc::clone(&drawn.diagram.render_image);
     let old = cx
         .default_global::<LightboxHiResCache>()
         .current
         .replace(drawn);
-    if let Some(old) = old {
+    if let Some(old) = old
+        && !Arc::ptr_eq(&old.diagram.render_image, &incoming)
+    {
         drop_render_image(old.diagram.render_image, cx);
     }
     state.update(cx, |_, cx| cx.notify());
@@ -114,7 +135,8 @@ pub fn request_lightbox_hi_res(
     cx: &mut App,
 ) {
     install_diagram_cache_hooks(cx);
-    let (source, generation, live_generation) = {
+    let stage_id = cx.default_global::<LightboxHiResCache>().stage_id.clone();
+    let (source, expected_gen) = {
         let Some(lb) = &state.read(cx).lightbox else {
             return;
         };
@@ -122,30 +144,38 @@ pub fn request_lightbox_hi_res(
             return;
         };
         let generation = lb.hi_res_gen_live.fetch_add(1, Ordering::AcqRel) + 1;
-        (source, generation, Arc::clone(&lb.hi_res_gen_live))
+        (source, generation)
     };
-    let drawing = ViewportDrawing {
-        source,
-        id: key.1,
-        spec,
-        waits,
-        generation,
-        live_generation: Arc::clone(&live_generation),
-    };
+    let expected_index = key.0;
     let weak = state.downgrade();
-    cx.spawn(async move |cx| {
-        if let Some(diagram) = drawing.draw(cx).await {
+    let sync_hit = request_lightbox_viewport_raster(
+        LightboxRasterRequest {
+            stage_id: &stage_id,
+            src: &source,
+            id: key.1,
+            viewport_key: key.2,
+            spec,
+            waits,
+        },
+        move |diagram, cx| {
             let shows = LightboxHiResDiagram { key, diagram };
-            cx.update(|cx| {
-                if live_generation.load(Ordering::Acquire) == generation
-                    && let Some(ent) = weak.upgrade()
-                {
-                    set_lightbox_hi_res(&ent, shows, cx);
-                } else {
-                    drop_render_image(shows.diagram.render_image, cx);
-                }
+            let Some(entity) = weak.upgrade() else {
+                drop_render_image(shows.diagram.render_image, cx);
+                return;
+            };
+            let valid = entity.read(cx).lightbox.as_ref().is_some_and(|lb| {
+                lb.active_index == expected_index
+                    && lb.hi_res_gen_live.load(Ordering::Acquire) == expected_gen
             });
-        }
-    })
-    .detach();
+            if valid {
+                set_lightbox_hi_res(&entity, shows, cx);
+            } else {
+                drop_render_image(shows.diagram.render_image, cx);
+            }
+        },
+        cx,
+    );
+    if let Some(diagram) = sync_hit {
+        set_lightbox_hi_res(state, LightboxHiResDiagram { key, diagram }, cx);
+    }
 }

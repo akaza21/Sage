@@ -1,5 +1,7 @@
 use super::LIMITS;
 use super::prompt_files::{DISPATCH_BYTES, TOTAL_BYTES as PROMPT_FILE_BYTES};
+use crate::artifacts_media::{MAX_ARTIFACT_BLOB_BYTES, MAX_ARTIFACT_BLOB_CHUNK_BYTES};
+use crate::error::{AppError, AppResult};
 
 /// Images one prompt may carry; the composer attaches at most this many.
 pub const PROMPT_IMAGE_COUNT: usize = 4;
@@ -68,6 +70,73 @@ pub const PROMPT_INTENT_BYTES: usize = PROMPT_IMAGE_TOTAL_BYTES
     + DISPATCH_BYTES
     + PROMPT_INTENT_OVERHEAD_BYTES;
 
+/// Attachment upload chunk size negotiated on capable remote peers (`#1416`).
+pub const REMOTE_STAGE_CHUNK_BYTES: usize = PROMPT_IMAGE_PNG_BYTES;
+/// Legacy remote prompt attachment chunk size for older peers (`#1416`).
+pub const LEGACY_REMOTE_STAGE_CHUNK_BYTES: usize = 48 * 1024;
+/// Bounded concurrent attachment staging window on capable peers (`#1416`).
+pub const MAX_CONCURRENT_ATTACHMENT_CHUNKS: usize = 4;
+/// Pending attachment staging bytes allowed in flight at once (`#1416`).
+pub const MAX_PENDING_ATTACHMENT_STAGE_BYTES: usize = 2 * 1024 * 1024;
+
+/// Header/metadata probe slice size for remote media without whole-file assembly (`#1419`).
+pub const MEDIA_HEADER_PROBE_BYTES: usize = 64 * 1024;
+/// Default single-range slice for HTTP 206 / small remote media previews (`#1419`).
+pub const MEDIA_PREVIEW_RANGE_DEFAULT_BYTES: usize = 256 * 1024;
+/// Upper bound of any single remote media range read (`#1419`).
+pub const MEDIA_PREVIEW_RANGE_MAX_BYTES: usize = MAX_ARTIFACT_BLOB_CHUNK_BYTES;
+/// Maximum pixel edge for chat/right-pane raster thumbnails (`#1419`, `#1391`).
+pub const THUMBNAIL_PREVIEW_MAX_EDGE_PX: u32 = 512;
+/// Host-scoped bounded thumbnail cache cap (`#1419`).
+pub const THUMBNAIL_CACHE_MAX_BYTES: usize = 32 * 1024 * 1024;
+
+/// Validated byte range for a remote media blob or workspace preview read (`#1419`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MediaByteRange {
+    pub offset: u64,
+    pub len: usize,
+    pub total_bytes: u64,
+    pub eof: bool,
+}
+
+/// Validates and clamps a media byte range request, rejecting malformed ranges (`#1419`).
+///
+/// `offset == total_bytes` is permitted and returns an empty slice with `eof = true`;
+/// `max_bytes == 0` or `offset > total_bytes` fail closed with `AppError::InvalidRequest`.
+pub fn validate_media_byte_range(
+    offset: u64,
+    max_bytes: usize,
+    total_bytes: u64,
+    limit_bytes: usize,
+) -> AppResult<MediaByteRange> {
+    if max_bytes == 0 {
+        return Err(AppError::InvalidRequest(
+            "malformed byte range: max_bytes must be positive".into(),
+        ));
+    }
+    if total_bytes > limit_bytes as u64 {
+        return Err(AppError::ResourceLimit(format!(
+            "media payload exceeds {} limit",
+            byte_size(limit_bytes)
+        )));
+    }
+    if offset > total_bytes {
+        return Err(AppError::InvalidRequest(
+            "malformed byte range: offset exceeds total bytes".into(),
+        ));
+    }
+    let remaining = total_bytes - offset;
+    let cap = max_bytes.min(MEDIA_PREVIEW_RANGE_MAX_BYTES) as u64;
+    let len = remaining.min(cap) as usize;
+    let eof = offset.saturating_add(len as u64) >= total_bytes;
+    Ok(MediaByteRange {
+        offset,
+        len,
+        total_bytes,
+        eof,
+    })
+}
+
 pub fn byte_size(bytes: usize) -> String {
     if bytes.is_multiple_of(1024 * 1024) {
         format!("{} MiB", bytes / (1024 * 1024))
@@ -92,4 +161,12 @@ const _: () = assert!(
         && PROMPT_INTENT_BYTES < LIMITS.queues.driver_data_bytes as usize
         && base64_len(IMAGE_PREVIEW_BYTES) + NORMALIZED_IMAGE_ENVELOPE_BYTES
             <= LIMITS.wire.normalized_item_bytes as usize
+        && LEGACY_REMOTE_STAGE_CHUNK_BYTES < REMOTE_STAGE_CHUNK_BYTES
+        && REMOTE_STAGE_CHUNK_BYTES <= MAX_PENDING_ATTACHMENT_STAGE_BYTES
+        && MAX_CONCURRENT_ATTACHMENT_CHUNKS * REMOTE_STAGE_CHUNK_BYTES
+            <= MAX_PENDING_ATTACHMENT_STAGE_BYTES
+        && MEDIA_HEADER_PROBE_BYTES <= MEDIA_PREVIEW_RANGE_DEFAULT_BYTES
+        && MEDIA_PREVIEW_RANGE_DEFAULT_BYTES <= MEDIA_PREVIEW_RANGE_MAX_BYTES
+        && MEDIA_PREVIEW_RANGE_MAX_BYTES <= MAX_ARTIFACT_BLOB_BYTES
+        && THUMBNAIL_PREVIEW_MAX_EDGE_PX <= IMAGE_PREVIEW_EDGE_PX
 );

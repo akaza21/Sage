@@ -20,6 +20,11 @@ pub use super::header_model::{lens_after_artifact, shown_tabs};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArtifactOrigin {
     Db,
+    /// Metadata-only `artifacts.db` summary loaded with 0 body reads (`#1386`).
+    DbSummary {
+        unresolved_annotations: usize,
+        content_sha256: Option<String>,
+    },
     Writing {
         is_patch: bool,
     },
@@ -401,12 +406,13 @@ pub fn suggest_artifact_path_for(title: &str, lang: &str) -> String {
     format!("docs/{stem}.{ext}")
 }
 
+pub fn hash_artifact_sha256_hex(sha256: &str) -> Option<u64> {
+    u64::from_str_radix(sha256.get(..16)?, 16).ok()
+}
+
 pub fn hash_artifact_text(text: &str) -> u64 {
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash, Hasher};
-    let mut h = DefaultHasher::new();
-    text.hash(&mut h);
-    h.finish()
+    let hex = sage_workbench_store::content_sha256_hex(text.as_bytes());
+    hash_artifact_sha256_hex(&hex).unwrap_or(0)
 }
 
 pub fn artifact_voice_target_id(chat_id: &str, artifact_id: &str, place_key: &str) -> String {

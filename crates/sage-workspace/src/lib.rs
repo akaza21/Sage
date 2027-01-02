@@ -21,6 +21,7 @@ use sage_domain::{editor::TextFile, resource::ResourceRef};
 pub mod atomic_write_windows;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub mod checked_write;
+pub mod dir_cache;
 pub mod directory_skip;
 pub mod file_create;
 pub mod file_rename;
@@ -38,7 +39,7 @@ pub mod search;
 mod text_encoding;
 mod text_read;
 pub use listing::{ListDirectoryOptions, MAX_DIRECTORY_ENTRIES};
-pub use text_encoding::{decode_text, encode_text, without_bom};
+pub use text_encoding::{decode_text, decode_text_slice, encode_text, without_bom};
 pub(crate) use text_read::{MAX_TEXT_FILE_BYTES, read_text_bytes_bounded};
 pub use text_read::{content_fingerprint, decode_text_bytes, open_workspace_text_file};
 

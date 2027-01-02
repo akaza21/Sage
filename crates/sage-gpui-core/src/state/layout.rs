@@ -2,6 +2,8 @@
 
 mod persist;
 
+pub use self::persist::layout_persist_stats;
+
 use gpui::Context;
 use sage_domain::chat::{
     AGENT_OVERVIEW_BOUNDS, AGENT_PANE_BOUNDS, AGENT_SIDEBAR_BOUNDS, EDITOR_PANEL_BOUNDS,

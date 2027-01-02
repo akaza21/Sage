@@ -14,6 +14,24 @@ impl WorkbenchState {
         self.reload_bootstrap_selecting(None);
     }
 
+    /// Runs startup work deferred until after the first painted GPUI frame (`#1435`, `#1436`).
+    /// Idempotent when called from both `main.rs` and `WorkbenchView::new`.
+    pub fn finish_deferred_startup(&mut self, cx: &mut Context<Self>) {
+        if self.active_host_id().is_local() {
+            self.runtime
+                .engine()
+                .set_preferred_harness_id(self.selected_harness_id.clone());
+            if self.editor_folders.park_unsaved_gen == 0 {
+                self.park_folders_with_unsaved_text_async(cx);
+            }
+        }
+        if self.active_repo_project().is_some()
+            && self.async_refresh.repo_project != self.active_repo_project()
+        {
+            self.activate_repo_state();
+        }
+    }
+
     pub(super) fn reload_bootstrap_selecting(&mut self, preferred_chat_id: Option<String>) {
         self.async_refresh.threads.host_changed(HostId::Local);
         let host_id = self.active_host_id();
@@ -55,6 +73,7 @@ impl WorkbenchState {
         let prev_project = self.active_project.as_ref().map(|p| p.id.clone());
         let prev_chat_id = self.active_chat_id.clone();
         let had_selected_harness = self.selected_harness_id.is_some();
+        let initial_pre_paint = !self.bootstrap_loaded && cx.is_none();
         self.projects = snap.projects;
         self.bootstrap_loaded = true;
         self.unscoped_chats = snap.unscoped_chats;
@@ -85,6 +104,11 @@ impl WorkbenchState {
                     .map(|h| (h, snap.selected_model_id, None))
             });
         self.sync_selected_harness_and_model(preferred);
+        if is_local {
+            self.runtime
+                .engine()
+                .set_preferred_harness_id(self.selected_harness_id.clone());
+        }
         let next_project_id = self.active_project.as_ref().map(|p| p.id.clone());
         let same_project = prev_project.is_some() && prev_project == next_project_id;
         if !same_project || !self.shows_folder_of(next_project_id.as_deref()) {
@@ -97,12 +121,16 @@ impl WorkbenchState {
             self.overview_terminals_chat_id = None;
             self.prune_removed_project_tabs();
             self.show_active_folder_tabs();
-            if let Some(cx) = cx {
-                self.park_folders_with_unsaved_text_async(cx);
+            if initial_pre_paint {
+                self.load_editor_settings();
             } else {
-                self.park_folders_with_unsaved_text();
+                if let Some(cx) = cx {
+                    self.park_folders_with_unsaved_text_async(cx);
+                } else {
+                    self.park_folders_with_unsaved_text();
+                }
+                self.activate_repo_state();
             }
-            self.activate_repo_state();
             if prev_project.is_some() {
                 self.drop_wider_unsent_access();
             }
@@ -254,6 +282,7 @@ impl WorkbenchState {
             BackendEvent::ArtifactsChanged {
                 project_id,
                 chat_id,
+                artifact_id,
             } => {
                 if self
                     .active_project
@@ -263,7 +292,16 @@ impl WorkbenchState {
                 {
                     self.artifacts_revision = self.artifacts_revision.wrapping_add(1);
                     self.projection_revision = self.projection_revision.wrapping_add(1);
+                    self.last_changed_artifact =
+                        Some((project_id.clone(), chat_id.clone(), artifact_id.clone()));
+                    self.overview_artifacts.note_dirty_artifact(
+                        self.active_host_id(),
+                        project_id,
+                        chat_id.clone(),
+                        artifact_id,
+                    );
                     if self.active_chat_id.as_deref() == Some(chat_id.as_str()) {
+                        self.sync_overview_artifact_summary_async(cx);
                         self.sync_overview_db_artifacts_async(cx);
                         self.auto_open_artifacts(cx);
                     }
@@ -293,6 +331,9 @@ impl WorkbenchState {
             }
             BackendEvent::RepoStateChanged { project_id } => match project_id {
                 Some(project_id) => {
+                    self.runtime
+                        .shared_diff_cache()
+                        .invalidate_project(self.active_host_id(), &project_id);
                     let _ = self.apply_repo_snapshot(&project_id);
                 }
                 None => self.sync_pull_requests_from_service(),

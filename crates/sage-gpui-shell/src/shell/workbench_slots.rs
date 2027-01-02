@@ -78,21 +78,13 @@ impl WorkbenchView {
             )
         };
         if self.last_window_mode != mode {
-            if mode == WorkbenchWindowMode::Editor {
-                self.editor_sleep_task = None;
-            } else if self.last_window_mode == WorkbenchWindowMode::Editor {
-                self.editor_sleep_task = Some(cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(EDITOR_SLEEP_DELAY).await;
-                    let _ = this.update(cx, |shell, cx| {
-                        shell.editor_sleep_task = None;
-                        if shell.state.read(cx).window_mode != WorkbenchWindowMode::Editor {
-                            shell
-                                .editor_view
-                                .update(cx, |e, cx| e.sleep_clean_views(cx));
-                        }
-                    });
-                }));
-            }
+            self.editor_sleep_task =
+                (self.last_window_mode == WorkbenchWindowMode::Editor).then(|| {
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(EDITOR_SLEEP_DELAY).await;
+                        let _ = this.update(cx, |shell, cx| shell.on_editor_sleep(cx));
+                    })
+                });
             self.last_window_mode = mode;
         }
         sage_gpui_core::popover::PopoverDismissRegistry::sync_context(popover_sig, cx);
@@ -106,6 +98,7 @@ impl WorkbenchView {
         }
         self.sync_focus_transitions(focus, window, cx);
         self.last_overview_chat_id = overview_chat;
+        self.schedule_perf_frame_completion(window, cx);
         if self.last_shell_sig != next_shell_sig {
             self.last_shell_sig = next_shell_sig;
             cx.notify();

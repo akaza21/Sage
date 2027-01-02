@@ -44,6 +44,7 @@ impl DelegationSupervisor {
             tx,
             database,
             resync: Arc::new(AtomicBool::new(false)),
+            shutting_down: Arc::new(AtomicBool::new(false)),
             shutdown: Arc::new(Notify::new()),
             waiters: Arc::new(Mutex::new(HashMap::new())),
             stalled: Arc::new(Mutex::new(HashSet::new())),
@@ -67,7 +68,7 @@ impl DelegationSupervisor {
     }
 
     pub async fn run(mut self) {
-        while !self.stopped {
+        while !self.stopped && !self.handle.is_shutting_down() {
             sage_core::blocking::in_place(|| self.resync_if_asked());
             let next_wake = self.pending_wakes.keys().next().copied();
             let next = next_wake.into_iter().chain(self.watchdog.next_deadline());
@@ -78,7 +79,13 @@ impl DelegationSupervisor {
                     None => std::future::pending().await,
                 }
             };
+            let shutdown_notified = self.handle.shutdown.notified();
+            if self.handle.is_shutting_down() {
+                break;
+            }
             tokio::select! {
+                biased;
+                () = shutdown_notified => break,
                 command = self.rx.recv() => {
                     let Some(command) = command else { break };
                     sage_core::blocking::in_place(|| command(&mut self));

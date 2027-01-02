@@ -160,6 +160,7 @@ fn extract_from_zip(
         let name_len = u16::from_le_bytes([cd[28], cd[29]]) as usize;
         let extra_len = u16::from_le_bytes([cd[30], cd[31]]) as usize;
         let comment_len = u16::from_le_bytes([cd[32], cd[33]]) as usize;
+        let ext_attr = u32::from_le_bytes([cd[38], cd[39], cd[40], cd[41]]);
         let local_offset = u32::from_le_bytes([cd[42], cd[43], cd[44], cd[45]]) as u64;
 
         let mut name_buf = vec![0u8; name_len];
@@ -167,7 +168,8 @@ fn extract_from_zip(
         file.seek(SeekFrom::Current((extra_len + comment_len) as i64))?;
         let name = String::from_utf8_lossy(&name_buf);
 
-        if entry_matches_binary(&name, binary_name) {
+        let is_unix_symlink = ((ext_attr >> 16) & 0o170000) == 0o120000;
+        if !is_unix_symlink && entry_matches_binary(&name, binary_name) {
             if uncomp_size > MAX_EXTRACTED_BINARY_BYTES {
                 return Err(LspError::DownloadFailed {
                     detail: "zip entry exceeded 256 MiB safety cap".to_owned(),
@@ -201,10 +203,18 @@ fn extract_from_zip(
 }
 
 fn entry_matches_binary(entry_name: &str, binary_name: &str) -> bool {
-    if entry_name.ends_with('/') {
+    if entry_name.is_empty()
+        || entry_name.ends_with('/')
+        || entry_name.ends_with('\\')
+        || entry_name.starts_with('/')
+        || entry_name.starts_with('\\')
+        || entry_name.contains('\0')
+        || entry_name.contains(':')
+        || entry_name.split(['/', '\\']).any(|seg| seg == "..")
+    {
         return false;
     }
-    let trimmed = entry_name.rsplit('/').next().unwrap_or(entry_name);
+    let trimmed = entry_name.rsplit(['/', '\\']).next().unwrap_or(entry_name);
     trimmed == binary_name || trimmed == format!("{binary_name}.exe")
 }
 

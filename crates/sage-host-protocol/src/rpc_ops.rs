@@ -272,4 +272,6 @@ pub struct HostStatusResponse {
     pub idle_exit_secs: u64,
     #[serde(default)]
     pub memory_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_sample_age_ms: Option<u64>,
 }

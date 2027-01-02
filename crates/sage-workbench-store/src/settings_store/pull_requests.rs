@@ -4,6 +4,7 @@
 //! `chat_pull_requests` table; the one-time data move runs only after a
 //! verified `VACUUM INTO` backup of `settings.db`.
 
+mod identities;
 mod migrate;
 
 use rusqlite::{Connection, params};
@@ -13,7 +14,7 @@ use sage_db::error::SqliteResultExt;
 use sage_db::query::Query;
 use serde::{Deserialize, Serialize};
 
-pub(super) use self::migrate::{backup_before_migrate, migrate};
+pub(super) use self::migrate::{backup_before_migrate, migrate, needs_upgrade};
 use super::SettingsStore;
 
 const MAX_LINKS_PER_CHAT: i64 = 64;
@@ -351,7 +352,8 @@ impl SettingsStore {
                  ON CONFLICT(host, repo, number) DO UPDATE SET
                    url = excluded.url, title = excluded.title, state = excluded.state,
                    head_ref = excluded.head_ref, base_ref = excluded.base_ref,
-                   author = excluded.author, body_preview = excluded.body_preview,
+                   author = excluded.author,
+                   body_preview = COALESCE(excluded.body_preview, pull_requests.body_preview),
                    merged_at_ms = excluded.merged_at_ms, closed_at_ms = excluded.closed_at_ms,
                    updated_at_ms = excluded.updated_at_ms, last_error = NULL,
                    fetched_at_ms = excluded.fetched_at_ms,

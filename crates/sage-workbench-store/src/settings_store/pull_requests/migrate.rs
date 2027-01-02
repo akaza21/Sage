@@ -12,6 +12,10 @@ use super::super::backup::{backup_once, table_sql};
 const LEGACY_TABLE: &str = "chat_pull_requests";
 const BACKUP_SUFFIX: &str = "pre-pull-request-links.bak";
 
+pub(in super::super) fn needs_upgrade(connection: &Connection) -> AppResult<bool> {
+    Ok(table_sql(connection, LEGACY_TABLE)?.is_some())
+}
+
 /// Copies `settings.db` aside before the legacy `chat_pull_requests` table is
 /// moved and dropped. Returns whether the data move may run: true when there
 /// is nothing to move or a backup exists. An in-memory store needs none.

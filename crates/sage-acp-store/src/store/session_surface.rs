@@ -183,7 +183,7 @@ pub fn view(
     session: &str,
     runtime_epoch: Option<u64>,
 ) -> Result<Option<SessionSurfaceView>, StoreError> {
-    Ok(read(&database.connection(), project, chat, session)?
+    Ok(read(&database.read_connection(), project, chat, session)?
         .map(|(surface, _)| surface.view(runtime_epoch)))
 }
 
@@ -197,7 +197,7 @@ pub fn chat_view(
     current_session: &str,
     runtime_epoch: Option<u64>,
 ) -> Result<Option<SessionSurfaceView>, StoreError> {
-    let connection = database.connection();
+    let connection = database.read_connection();
     let mut base = read(&connection, project, chat, current_session)?
         .map(|(surface, _)| surface.view(runtime_epoch));
     let earlier: Vec<(String, String)> = connection.rows(
@@ -252,7 +252,7 @@ pub fn runs_background_work(
     chat: &str,
     session: &str,
 ) -> Result<bool, StoreError> {
-    runs_background_work_in(&database.connection(), project, chat, session)
+    runs_background_work_in(&database.read_connection(), project, chat, session)
 }
 
 pub(super) fn runs_background_work_in(
@@ -309,7 +309,7 @@ pub fn activity_id(
     session: &str,
     key: &str,
 ) -> Result<Option<ExternalId>, StoreError> {
-    Ok(read(&database.connection(), project, chat, session)?
+    Ok(read(&database.read_connection(), project, chat, session)?
         .and_then(|(surface, _)| surface.activity_id(key).cloned()))
 }
 

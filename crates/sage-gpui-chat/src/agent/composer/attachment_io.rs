@@ -29,13 +29,26 @@ pub(super) struct ArtifactImageChip {
     pub payload: String,
 }
 
+pub(super) enum ArtifactImageLookup {
+    Raw {
+        project_id: String,
+        raw: String,
+    },
+    DbArtifact {
+        host: sage_host_protocol::id::HostId,
+        project_id: String,
+        chat_id: String,
+        artifact_id: String,
+    },
+}
+
 pub(super) fn attach_artifact_image_in_background(
     state: &Entity<WorkbenchState>,
     chat_key: String,
     title: String,
     chip: ArtifactImageChip,
     direct: Option<std::sync::Arc<Image>>,
-    lookup: Option<(String, String)>,
+    lookup: Option<ArtifactImageLookup>,
     cx: &mut App,
 ) {
     let id = state.update(cx, |s, _| s.next_attachment_id());
@@ -46,9 +59,33 @@ pub(super) fn attach_artifact_image_in_background(
             let loaded = if let Some(image) = direct {
                 image_attachment_from(id, &image, &runtime, &task_title, false)
                     .map_err(ArtifactImageError::Unattachable)
-            } else if let Some((pid, raw)) = lookup {
-                sage_gpui_diagrams::mermaid::viewers::load_media_image_raw(&runtime, &pid, &raw)
-                    .map_err(|e| ArtifactImageError::LoadFailed(e.to_string()))
+            } else if let Some(src) = lookup {
+                let resolved = match src {
+                    ArtifactImageLookup::Raw { project_id, raw } => Ok((project_id, raw)),
+                    ArtifactImageLookup::DbArtifact {
+                        host,
+                        project_id,
+                        chat_id,
+                        artifact_id,
+                    } => runtime
+                        .read_artifact_with_versions_for_host(
+                            host,
+                            &project_id,
+                            &chat_id,
+                            &artifact_id,
+                            None,
+                        )
+                        .map(|record| (project_id, record.content))
+                        .map_err(|e| e.public_message()),
+                };
+                resolved
+                    .map_err(ArtifactImageError::LoadFailed)
+                    .and_then(|(pid, raw)| {
+                        sage_gpui_diagrams::mermaid::viewers::load_media_image_raw(
+                            &runtime, &pid, &raw,
+                        )
+                        .map_err(|e| ArtifactImageError::LoadFailed(e.to_string()))
+                    })
                     .and_then(|(img, _, _)| {
                         image_attachment_from(id, &img, &runtime, &task_title, false)
                             .map_err(ArtifactImageError::Unattachable)

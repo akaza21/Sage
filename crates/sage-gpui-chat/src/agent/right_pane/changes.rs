@@ -50,8 +50,8 @@ impl AgentRightPane {
     ) -> Rc<[FileChange]> {
         apply_pending_diff_focus(self, cx);
         let changes = collect_changes(self.state.read(cx), self.scope);
-        self.sync_active_diff(&changes, window, cx);
-        self.sync_diff_prepared(expanded);
+        self.sync_active_diff(&changes, expanded, window, cx);
+        self.sync_diff_prepared(expanded, cx);
         self.sync_change_list(changes.len(), expanded);
         changes.into()
     }

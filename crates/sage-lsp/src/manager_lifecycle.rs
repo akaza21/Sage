@@ -8,13 +8,14 @@ use lsp_types::TextDocumentSyncKind;
 use sage_core::sync::lock;
 use tokio::sync::mpsc;
 
-use crate::catalog::{ServerId, resolve_binary, spec_for};
+use crate::catalog::{ServerId, spec_for};
+use crate::catalog_paths::resolve_binary;
 use crate::client::{LspClient, PublishedDiagnostics};
 use crate::diagnostics::DiagnosticSource;
 use crate::error::{LspError, Result};
 use crate::manager::LspManager;
 use crate::manager_types::{
-    Launch, LiveServerInfo, LspEvent, ServerEntry, ServerKey, finish_crashed_entry,
+    Launch, LiveServerInfo, LspEvent, ServerEntry, ServerKey, ServerSyncInfo, finish_crashed_entry,
     finish_stopped_entry, rss_bytes_for_pid,
 };
 use crate::uri::{normalize_uri, workspace_root_key};
@@ -119,10 +120,13 @@ impl LspManager {
         for (key, entry) in to_stop {
             self.stop_entry(key, entry).await;
         }
+        self.prune_idle_spawn_gates();
         count
     }
 
     pub async fn shutdown_all(&self) {
+        self.shutdown_gen
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.lint_runner.cancel_all();
         let entries: Vec<(ServerKey, ServerEntry)> = {
             let mut st = self.state.lock().await;
@@ -131,10 +135,38 @@ impl LspManager {
         for (key, entry) in entries {
             self.stop_entry(key, entry).await;
         }
+        self.prune_idle_spawn_gates();
     }
 
     pub async fn live_server_count(&self) -> usize {
         self.state.lock().await.servers.len()
+    }
+
+    pub async fn is_server_live(&self, workspace_root: &Path, server_id: ServerId) -> bool {
+        let key = ServerKey::new(workspace_root, server_id);
+        self.state
+            .lock()
+            .await
+            .servers
+            .get(&key)
+            .is_some_and(|e| !e.client.is_closed())
+    }
+
+    /// Lightweight sync/save capability lookup with zero `sysinfo` process scans (#1404/#1442).
+    pub async fn server_sync_info(
+        &self,
+        workspace_root: &Path,
+        server_id: ServerId,
+    ) -> Option<ServerSyncInfo> {
+        let key = ServerKey::new(workspace_root, server_id);
+        let st = self.state.lock().await;
+        let entry = st.servers.get(&key).filter(|e| !e.client.is_closed())?;
+        let (supports_did_save, save_include_text) = entry.client.save_options();
+        Some(ServerSyncInfo {
+            sync_kind: entry.client.sync_kind(),
+            supports_did_save,
+            save_include_text,
+        })
     }
 
     pub async fn server_rss_bytes(
@@ -155,43 +187,66 @@ impl LspManager {
     }
 
     pub async fn live_servers(&self) -> Vec<LiveServerInfo> {
-        let snapshot: Vec<(ServerKey, Option<u32>, usize, TextDocumentSyncKind)> = {
+        let snapshot: Vec<(
+            ServerKey,
+            Option<u32>,
+            usize,
+            TextDocumentSyncKind,
+            bool,
+            bool,
+        )> = {
             let st = self.state.lock().await;
             st.servers
                 .iter()
                 .filter(|(_, e)| !e.client.is_closed())
                 .map(|(k, e)| {
+                    let (supports_did_save, save_include_text) = e.client.save_options();
                     (
                         k.clone(),
                         e.client.pid(),
                         e.open_docs.len(),
                         e.client.sync_kind(),
+                        supports_did_save,
+                        save_include_text,
                     )
                 })
                 .collect()
         };
         snapshot
             .into_iter()
-            .map(|(key, pid, open_documents, sync_kind)| LiveServerInfo {
-                key,
-                pid,
-                rss_bytes: pid.and_then(rss_bytes_for_pid),
-                open_documents,
-                sync_kind,
-            })
+            .map(
+                |(key, pid, open_documents, sync_kind, supports_did_save, save_include_text)| {
+                    LiveServerInfo {
+                        key,
+                        pid,
+                        rss_bytes: pid.and_then(rss_bytes_for_pid),
+                        open_documents,
+                        sync_kind,
+                        supports_did_save,
+                        save_include_text,
+                    }
+                },
+            )
             .collect()
     }
 
-    pub(crate) async fn evict_lru_to_capacity(&self) {
+    pub(crate) async fn evict_lru_to_capacity_except(&self, keep: Option<&ServerKey>) {
+        let max_live = self.config.max_live_servers.max(1);
+        let limit = if keep.is_some() {
+            max_live
+        } else {
+            max_live.saturating_sub(1)
+        };
         loop {
             let evicted = {
                 let mut st = self.state.lock().await;
-                if st.servers.len() < self.config.max_live_servers.max(1) {
+                if st.servers.len() <= limit {
                     None
                 } else {
                     let lru_key = st
                         .servers
                         .iter()
+                        .filter(|(k, _)| keep != Some(*k))
                         .min_by_key(|(_, e)| e.last_used_seq)
                         .map(|(k, _)| k.clone());
                     lru_key.and_then(|k| st.servers.remove(&k).map(|e| (k, e)))
@@ -210,6 +265,7 @@ impl LspManager {
         launch: Launch,
         project_allowed: bool,
         user_initiated: bool,
+        start_shutdown_gen: u64,
     ) -> Result<Arc<LspClient>> {
         let (diag_tx, mut diag_rx) =
             mpsc::channel::<PublishedDiagnostics>(DIAGNOSTICS_CHANNEL_CAPACITY);
@@ -286,11 +342,13 @@ impl LspManager {
 
         let seq = self.next_seq();
         let mut st = self.state.lock().await;
-        if client.is_closed() {
+        if client.is_closed()
+            || self.shutdown_gen.load(std::sync::atomic::Ordering::SeqCst) != start_shutdown_gen
+        {
             drop(st);
             diag_forwarder.abort();
             crash_watcher.abort();
-            client.reap_after_crash().await;
+            client.shutdown().await;
             return Err(LspError::TransportClosed);
         }
         st.servers.insert(
@@ -306,6 +364,7 @@ impl LspManager {
                 crash_watcher,
             },
         );
+        drop(st);
         self.note_user_started(key, user_initiated);
         let _ = self
             .events_tx

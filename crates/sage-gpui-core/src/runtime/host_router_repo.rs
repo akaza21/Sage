@@ -1,4 +1,4 @@
-//! `HostId`-scoped repository state and GitHub pull-request queries on `BackendRuntime`.
+//! `HostId`-scoped repository state, coalesced remote refresh (`#1432`), and archive operations.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -12,15 +12,14 @@ use sage_host_protocol::rpc::{
 use sage_repo_state::{BranchHint, ProjectRepoSnapshot, RefreshReason};
 
 use super::BackendRuntime;
+use super::remote_hosts::transport::lock;
 
 impl BackendRuntime {
     pub fn is_repo_refreshing(&self, host_id: HostId, project_id: &str) -> bool {
         match host_id {
             HostId::Local => self.inner.engine.repo_state().is_refreshing(project_id),
-            HostId::Remote(iid) => {
-                super::remote_hosts::transport::lock(&self.inner.remote_hosts.refreshing_repos)
-                    .contains(&(iid, project_id.to_owned()))
-            }
+            HostId::Remote(iid) => lock(&self.inner.remote_hosts.refreshing_repos)
+                .contains_key(&(iid, project_id.to_owned())),
         }
     }
 
@@ -30,8 +29,7 @@ impl BackendRuntime {
         project_id: &str,
         status: ProjectRepositoryStatus,
     ) -> u64 {
-        let mut cache =
-            super::remote_hosts::transport::lock(&self.inner.remote_hosts.repo_snapshots);
+        let mut cache = lock(&self.inner.remote_hosts.repo_snapshots);
         let next_gen = (self.inner.remote_hosts.repo_generation).fetch_add(1, Ordering::Relaxed);
         cache.insert(
             (iid, project_id.to_owned()),
@@ -41,6 +39,8 @@ impl BackendRuntime {
                 status,
             )),
         );
+        self.shared_diff_cache()
+            .invalidate_project(HostId::Remote(iid), project_id);
         next_gen
     }
 
@@ -63,6 +63,8 @@ impl BackendRuntime {
         self.fetch_remote_repo_state_async(host_id, iid, project_id, false);
     }
 
+    /// Coalesces overlapping remote repository refreshes so mid-flight arrivals schedule at most
+    /// ONE follow-up RPC instead of dropping updates (`#1432`).
     fn fetch_remote_repo_state_async(
         &self,
         host_id: HostId,
@@ -72,32 +74,48 @@ impl BackendRuntime {
     ) {
         let key = (iid, project_id.to_owned());
         {
-            let mut refreshing =
-                super::remote_hosts::transport::lock(&self.inner.remote_hosts.refreshing_repos);
-            if !refreshing.insert(key.clone()) {
+            let mut refreshing = lock(&self.inner.remote_hosts.refreshing_repos);
+            if let Some(follow_up) = refreshing.get_mut(&key) {
+                *follow_up = Some(follow_up.unwrap_or(false) || refresh);
                 return;
             }
+            refreshing.insert(key.clone(), None);
         }
         let rt = self.clone();
         let pid = project_id.to_owned();
         self.tokio_handle().spawn(async move {
-            let res = rt
-                .call_host(
-                    host_id,
-                    HostRequest::GitOp(GitOpRequest::Status {
-                        project_id: pid.clone(),
-                        refresh,
-                    }),
-                )
-                .await;
-            super::remote_hosts::transport::lock(&rt.inner.remote_hosts.refreshing_repos)
-                .remove(&(iid, pid.clone()));
-            if let Ok(HostResponse::GitOp(GitOpResponse::Status(status))) = res {
-                rt.store_remote_repo_snapshot(iid, &pid, status);
+            let mut next_refresh = refresh;
+            loop {
+                let res = rt
+                    .call_host(
+                        host_id,
+                        HostRequest::GitOp(GitOpRequest::Status {
+                            project_id: pid.clone(),
+                            refresh: next_refresh,
+                        }),
+                    )
+                    .await;
+                if let Ok(HostResponse::GitOp(GitOpResponse::Status(status))) = res {
+                    rt.store_remote_repo_snapshot(iid, &pid, status);
+                }
+                rt.emit(super::BackendEvent::RepoStateChanged {
+                    project_id: Some(pid.clone()),
+                });
+                let follow_up = {
+                    let mut refreshing = lock(&rt.inner.remote_hosts.refreshing_repos);
+                    match refreshing.get_mut(&key).and_then(Option::take) {
+                        Some(force) => Some(force),
+                        None => {
+                            refreshing.remove(&key);
+                            None
+                        }
+                    }
+                };
+                match follow_up {
+                    Some(force) => next_refresh = force,
+                    None => break,
+                }
             }
-            rt.emit(super::BackendEvent::RepoStateChanged {
-                project_id: Some(pid),
-            });
         });
     }
 
@@ -159,11 +177,9 @@ impl BackendRuntime {
     ) -> Option<Arc<ProjectRepoSnapshot>> {
         match host_id {
             HostId::Local => self.inner.engine.repo_state().snapshot(project_id),
-            HostId::Remote(iid) => {
-                super::remote_hosts::transport::lock(&self.inner.remote_hosts.repo_snapshots)
-                    .get(&(iid, project_id.to_owned()))
-                    .cloned()
-            }
+            HostId::Remote(iid) => lock(&self.inner.remote_hosts.repo_snapshots)
+                .get(&(iid, project_id.to_owned()))
+                .cloned(),
         }
     }
 

@@ -14,6 +14,10 @@ doctest = false
 name = "database_pool_contracts"
 required-features = ["test-support"]
 
+[[test]]
+name = "database_performance_contracts"
+required-features = ["test-support"]
+
 [lints]
 workspace = true
 
@@ -21,6 +25,7 @@ workspace = true
 rusqlite.workspace = true
 sage-core.workspace = true
 sage-images.workspace = true
+sha2.workspace = true
 
 [dev-dependencies]
 sage-test-support.workspace = true

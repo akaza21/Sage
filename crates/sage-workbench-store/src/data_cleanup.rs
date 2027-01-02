@@ -1,8 +1,14 @@
+use std::collections::HashSet;
+
 use rusqlite::{Connection, params};
 use sage_core::error::{AppError, AppResult, refuse};
 use sage_db::{database::Database, query::Query};
 
-use crate::{chat::purge::purge_chats, chat_rows::validate_chat_identifier};
+use crate::{
+    chat::purge::{cleanup_purged_sidecars, plan_purge_targets, purge_chats, purge_chats_in_db},
+    chat_rows::validate_chat_identifier,
+    settings_store::{PendingSidecarPurge, SettingsStore},
+};
 use sage_acp_core::ChatRuntimeRelease;
 
 const PAGE: i64 = 256;
@@ -14,6 +20,11 @@ pub enum CleanupScope {
     Project,
 
     Stale(i64),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CleanupOptions {
+    pub skip_chats_with_unsent_work: bool,
 }
 
 pub(crate) fn scope_condition(scope: CleanupScope) -> String {
@@ -48,26 +59,77 @@ pub fn clean_up(
     project: &str,
     scope: CleanupScope,
 ) -> AppResult<CleanupOutcome> {
+    clean_up_inner(database, None, project, scope, CleanupOptions::default())
+}
+
+/// Crash-recoverable multi-store cleanup that records pending sidecar intents in
+/// `settings` before committing `sage.db`, rechecks active/pinned/dirty/linked
+/// state right before each commit, purges sidecars + `archived_thread_chats`,
+/// and clears the intent only after every store succeeds (#1431).
+pub fn clean_up_with_recovery(
+    database: &Database,
+    settings: &SettingsStore,
+    project: &str,
+    scope: CleanupScope,
+    options: CleanupOptions,
+) -> AppResult<CleanupOutcome> {
+    clean_up_inner(database, Some(settings), project, scope, options)
+}
+
+fn clean_up_inner(
+    database: &Database,
+    settings: Option<&SettingsStore>,
+    project: &str,
+    scope: CleanupScope,
+    options: CleanupOptions,
+) -> AppResult<CleanupOutcome> {
     validate_chat_identifier("Project ID", project)?;
     admit_project(&database.connection(), project, scope, true)?;
+    let unsent_chats: HashSet<String> = match (settings, options.skip_chats_with_unsent_work) {
+        (Some(settings), true) => settings
+            .unsent_work()?
+            .into_iter()
+            .filter(|row| row.body.as_deref().is_some_and(|b| !b.is_empty()))
+            .map(|row| row.chat_id)
+            .collect(),
+        _ => HashSet::new(),
+    };
+    let mut skipped_unsent: HashSet<String> = HashSet::new();
     let mut deleted = Vec::new();
     let stopped = (|| -> AppResult<()> {
         loop {
             let page = chat_page(&database.connection(), project, scope, true, PAGE)?;
-            if page.is_empty() {
+            let candidates: Vec<String> = page
+                .into_iter()
+                .filter(|chat| {
+                    if unsent_chats.contains(chat) {
+                        skipped_unsent.insert(chat.clone());
+                        false
+                    } else {
+                        true
+                    }
+                })
+                .collect();
+            if candidates.is_empty() {
                 break;
             }
-            for chat in page {
-                purge_chats(database, project, &[&chat], |connection| {
-                    admit_chat(connection, project, &chat, scope)
-                })?;
+            for chat in candidates {
+                if let Some(settings) = settings {
+                    purge_one_with_journal(database, settings, project, &chat, scope)?;
+                } else {
+                    purge_chats(database, project, &[&chat], |connection| {
+                        admit_chat(connection, project, &chat, scope)
+                    })?;
+                }
                 deleted.push(chat);
             }
         }
         if scope == CleanupScope::Project {
             forget_project(database, project)?;
         } else if scope == CleanupScope::Archived
-            && !chat_page(&database.connection(), project, scope, false, 1)?.is_empty()
+            && chat_page(&database.connection(), project, scope, false, PAGE)?
+                .into_iter()
+                .any(|id| !skipped_unsent.contains(&id))
         {
             return refuse("Archived chats with open forks were kept; delete the forks first");
         }
@@ -79,6 +141,53 @@ pub fn clean_up(
         Some(error) if deleted.is_empty() => Err(error),
         refusal => Ok(CleanupOutcome { deleted, refusal }),
     }
+}
+
+fn purge_one_with_journal(
+    database: &Database,
+    settings: &SettingsStore,
+    project: &str,
+    chat: &str,
+    scope: CleanupScope,
+) -> AppResult<()> {
+    let planned = {
+        let connection = database.read_connection();
+        plan_purge_targets(&connection, project, &[chat])?
+    };
+    let journal_entries: Vec<PendingSidecarPurge> = planned
+        .into_iter()
+        .map(|(chat_id, image_ids)| PendingSidecarPurge {
+            project_id: project.to_owned(),
+            chat_id,
+            image_ids,
+            created_at: 0,
+        })
+        .collect();
+    settings.record_pending_sidecar_purges(&journal_entries)?;
+    let committed = match purge_chats_in_db(database, project, &[chat], |connection| {
+        admit_chat(connection, project, chat, scope)
+    }) {
+        Ok(committed) => committed,
+        Err(err) => {
+            let pairs: Vec<(&str, &str)> = journal_entries
+                .iter()
+                .map(|entry| (entry.project_id.as_str(), entry.chat_id.as_str()))
+                .collect();
+            let _ = settings.clear_pending_sidecar_purges(&pairs);
+            return Err(err);
+        }
+    };
+    cleanup_purged_sidecars(database, project, &committed);
+    let deleted_refs: Vec<&str> = committed.deleted_chats.iter().map(String::as_str).collect();
+    let _ = settings.forget_archived_chats(&deleted_refs);
+    let clear_pairs: Vec<(&str, &str)> = committed
+        .deleted_chats
+        .iter()
+        .map(|id| (project, id.as_str()))
+        .collect();
+    settings.clear_pending_sidecar_purges(&clear_pairs)?;
+    crate::private_chat::cleanup_empty(database);
+    Ok(())
 }
 
 fn chat_page(
@@ -170,6 +279,19 @@ fn admit_chat(
     scope: CleanupScope,
 ) -> AppResult<()> {
     let archived = scope_condition(scope);
+    let extra_guards = if scope == CleanupScope::Project {
+        ""
+    } else {
+        " AND NOT EXISTS(SELECT 1 FROM workbench_tabs w
+                         WHERE w.project_id=?1 AND w.id=?2 AND (w.pinned=1 OR w.dirty=1))
+          AND NOT EXISTS(SELECT 1 FROM chat_queued_prompts
+                         WHERE project_id=?1 AND chat_id=?2)
+          AND NOT EXISTS(SELECT 1 FROM workbench_tabs w
+                         WHERE w.project_id=?1 AND w.kind='chat'
+                           AND json_extract(w.metadata_json,'$.parentChatId')=?2)
+          AND NOT EXISTS(SELECT 1 FROM chat_lineage
+                         WHERE parent_project_id=?1 AND parent_chat_id=?2)"
+    };
     let admitted: bool = connection.value(
         &format!(
             "SELECT EXISTS(SELECT 1 FROM chats c
@@ -178,7 +300,7 @@ fn admit_chat(
                    WHERE project_id=?1 AND chat_id=?2 AND terminal_at IS NULL)
                    AND NOT EXISTS(SELECT 1 FROM session_runtime_epochs
                    WHERE project_id=?1 AND chat_id=?2
-                                  AND state IN ('starting','running','terminating'))"
+                                  AND state IN ('starting','running','terminating')){extra_guards}"
         ),
         params![project, chat],
     )?;

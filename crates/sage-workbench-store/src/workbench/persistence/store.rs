@@ -15,9 +15,11 @@ use sage_project::{MAX_PROJECTS, RootRecord};
 use super::bootstrap::{OpenSession, load_chat_id, load_session, restore_harnesses};
 use super::harness_catalog::HarnessCatalogRestore;
 use super::persist_layout_in;
-use crate::chat_rows::archived_chats_in;
+use crate::chat_rows::archived_chats_page_in;
 use crate::project_registry::{ProjectRegistryStore, is_active_project, project_exists};
 use crate::workbench::restore::{RestoredLayout, restore_layout};
+
+pub const MAX_BOOTSTRAP_ARCHIVED_CHATS: usize = sage_acp_store::DEFAULT_SUMMARY_PAGE_SIZE;
 
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) struct EmptyHarnessCatalog;
@@ -105,27 +107,23 @@ impl WorkbenchStore for Database {
         };
         let project = self.project_summary(&project_id)?;
         let roots = self.root_records(&project_id)?;
-        let (restored, session, archived_chats) = {
-            let connection = self.connection();
-            let (restored, session) = open_project_in(&connection, &project_id, &roots)?;
-            (
-                restored,
-                session,
-                archived_chats_in(&connection, &project_id)?,
-            )
-        };
+        let connection = self.read_connection();
+        let (restored, session) = open_project_in(&connection, &project_id, &roots)?;
+        let archived_chats =
+            archived_chats_page_in(&connection, &project_id, MAX_BOOTSTRAP_ARCHIVED_CHATS)?;
         let mut definitions =
-            restore_harnesses(&self.connection(), &project_id, &restored.tabs, harnesses)?;
+            restore_harnesses(&connection, &project_id, &restored.tabs, harnesses)?;
         let (selected_harness_id, selected_model_id) = match &session {
             Some((_, binding_id, model_id)) => (
                 Some(harnesses.restore_binding(binding_id, &mut definitions)),
                 model_id.clone(),
             ),
-            None => match last_used_harness(&self.connection(), harnesses, &definitions)? {
+            None => match last_used_harness(&connection, harnesses, &definitions)? {
                 Some((harness_id, model_id)) => (Some(harness_id), model_id),
                 None => (harnesses.preferred_available_harness_id(&definitions), None),
             },
         };
+        drop(connection);
         Ok(BootstrapSnapshot {
             projects,
             unscoped_chats,

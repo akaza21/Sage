@@ -14,6 +14,7 @@ pub(crate) mod access;
 mod claude_sdk;
 mod codex;
 mod pi_native;
+mod probes;
 mod record;
 mod record_reason;
 mod record_root;
@@ -101,6 +102,7 @@ pub struct BindingRegistry {
     pi_native: BindingRecord,
     custom: Vec<BindingRecord>,
     config_dirs: std::sync::RwLock<std::collections::BTreeMap<String, String>>,
+    probes: probes::RegistryProbes,
     #[cfg(any(test, feature = "test-support"))]
     test_binding: Option<BindingRecord>,
 }
@@ -153,27 +155,42 @@ impl BindingRegistry {
                 .map(|registration| standard_acp::custom_record(Arc::new(registration)))
                 .collect(),
             config_dirs: std::sync::RwLock::new(std::collections::BTreeMap::new()),
+            probes: probes::RegistryProbes::default(),
             #[cfg(any(test, feature = "test-support"))]
             test_binding: None,
         }
     }
 
     pub fn set_config_dirs(&self, dirs: std::collections::BTreeMap<String, String>) {
-        let mut guard = self
-            .config_dirs
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let codex_changed = guard.get("codex") != dirs.get("codex");
-        let claude_dir = dirs.get("claude-code").cloned();
-        *guard = dirs;
-        drop(guard);
+        let (codex_changed, claude_dir, changed_ids) = {
+            let mut guard = self
+                .config_dirs
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let codex_changed = guard.get("codex") != dirs.get("codex");
+            let claude_dir = dirs.get("claude-code").cloned();
+            let mut changed_ids: Vec<String> = guard
+                .keys()
+                .chain(dirs.keys())
+                .filter(|id| guard.get(*id) != dirs.get(*id))
+                .cloned()
+                .collect();
+            changed_ids.sort();
+            changed_ids.dedup();
+            *guard = dirs;
+            (codex_changed, claude_dir, changed_ids)
+        };
         self.claude_sdk_admission().set_config_dir(claude_dir);
         if codex_changed {
             self.codex_admission().model_catalog().forget();
         }
+        for harness_id in changed_ids {
+            self.invalidate_harness_probe_cache(&harness_id);
+        }
     }
 
     pub fn invalidate_all_probe_caches(&self) {
+        self.invalidate_registry_probe_caches();
         self.codex_admission().model_catalog().forget();
         if let Some(binding) = self.claude_sdk_admission().admitted() {
             sage_binding_claude::sdk::invalidate_probe_cache(binding.binding_digest());

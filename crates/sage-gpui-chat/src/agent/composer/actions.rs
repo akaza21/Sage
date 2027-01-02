@@ -143,19 +143,32 @@ impl ComposerView {
         if is_image {
             let lookup = drag.image.is_none().then(|| {
                 let s = self.state.read(cx);
+                let host = s.active_host_id();
                 let pid = s.active_project.as_ref().map(|p| p.id.clone())?;
-                let art = s
-                    .active_chat_artifact_catalog()
-                    .into_iter()
-                    .find(|a| a.id == drag.artifact_id)?;
+                let cid = s.active_chat_id.clone();
+                let catalog = s.active_chat_artifact_catalog_shared();
+                let art = catalog.iter().find(|a| a.id == drag.artifact_id)?;
+                if art.is_metadata_only() {
+                    return cid.map(|chat_id| {
+                        super::attachment_io::ArtifactImageLookup::DbArtifact {
+                            host,
+                            project_id: pid,
+                            chat_id,
+                            artifact_id: art.id.clone(),
+                        }
+                    });
+                }
                 let raw = if art.markdown.trim().is_empty()
                     && let ArtifactOrigin::WorkspaceFile { resource, .. } = &art.origin
                 {
                     workspace_media_manifest_json(resource, &art.lang)?
                 } else {
-                    art.markdown
+                    art.markdown.clone()
                 };
-                (!raw.trim().is_empty()).then_some((pid, raw))
+                (!raw.trim().is_empty()).then_some(super::attachment_io::ArtifactImageLookup::Raw {
+                    project_id: pid,
+                    raw,
+                })
             });
             if matches!(lookup, Some(None)) {
                 self.state.update(cx, |s, cx| {

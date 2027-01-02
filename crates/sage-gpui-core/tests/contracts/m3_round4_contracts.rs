@@ -166,6 +166,7 @@ impl TransportConnector for RealEngineConnector {
                             let reply = WireFrame::RpcResponse {
                                 req_id,
                                 result: res,
+                                trace_spans: None,
                             };
                             if write_ssh_wire_frame(&mut srv_write, &reply, true)
                                 .await
@@ -1518,7 +1519,11 @@ impl TransportConnector for DelayedEngineConnector {
                                 let mut w = w.lock().await;
                                 let _ = write_ssh_wire_frame(
                                     &mut *w,
-                                    &WireFrame::RpcResponse { req_id, result },
+                                    &WireFrame::RpcResponse {
+                                        req_id,
+                                        result,
+                                        trace_spans: None,
+                                    },
                                     true,
                                 )
                                 .await;

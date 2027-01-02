@@ -42,13 +42,26 @@ pub use self::chat_pane::{
     CODE_BLOCK_HORIZONTAL_PADDING_PX, CodeBlockCornerColors, EarlierPageEntry, EarlierTurnsState,
     FollowBottomState, LOAD_ERROR_BACKOFF_SECS, MAX_EARLIER_WINDOW_PAGES,
     MAX_INLINE_SUBAGENT_CRUMBS, MAX_UNLOADED_NEWER_CURSORS, PageLoad, ProjectedChildTranscript,
-    RenderedFindRegistry, RequestAnswerError, SUBAGENT_PAGE_TURNS, UserBubbleSegment, annotations,
-    artifact_card, build_approval_options, build_user_input_answers, chat_text_view_style,
-    code_block_corner_colors, compute_breadcrumb_crumbs, display_prefs as transcript_display_prefs,
-    error_format, format as transcript_format, format_resolved_approval_summary, md_links,
-    parse_user_bubble_segments, project_child_transcript_chunks, selectable_md,
+    RenderedFindRegistry, RequestAnswerError, SUBAGENT_PAGE_TURNS, UserBubbleSegment,
+    age_clock::AgeClock,
+    annotations, artifact_card, build_approval_options, build_user_input_answers,
+    chat_text_view_style, code_block_corner_colors, compute_breadcrumb_crumbs,
+    display_prefs as transcript_display_prefs, error_format,
+    find_cache::{
+        FindMatch, MAX_FIND_PARSE_BYTES, MAX_FIND_PARSE_CACHE, UnmountedFindParseCache, UnreadItem,
+        find_parse_memory_stat,
+    },
+    format as transcript_format, format_resolved_approval_summary, image_budget, md_links,
+    parse_user_bubble_segments,
+    prep_cache::{PrepCounters, PreparedTranscriptSummary, RemovedByRewind, TranscriptPrepCache},
+    project_child_transcript_chunks, selectable_md,
+    shimmer::ShimmerClock,
     should_reattach_live_for_activity,
     turn_actions::{TurnActionInput, TurnMessageActions, resolve_turn_message_actions},
+    turn_window::{
+        MAX_OFFSCREEN_MARKDOWN_BYTES, MAX_OFFSCREEN_MARKDOWN_TURNS, markdown_offscreen_bytes,
+        markdown_offscreen_memory_stat,
+    },
 };
 pub use self::chat_pane::{STARTER_PROMPTS, Summary, SummaryBox, render_question_url_row};
 pub use self::chat_pane::{choice_replaces_text, text_replaces_choice, texts_to_send};
@@ -65,11 +78,18 @@ use self::error_banner::{TurnErrorBannerProps, render_turn_error_banner};
 pub use self::right_pane::AgentRightPane;
 pub mod artifact_surface {
     pub use super::right_pane::artifact_catalog::*;
+    pub use super::right_pane::artifact_catalog_cache::{
+        ArtifactCatalogKey, OlderArtifactScanArgs, SharedArtifactCatalog,
+        scan_older_page_artifacts_streaming,
+    };
     pub use super::right_pane::artifact_drag::ArtifactDragPayload;
     pub(crate) use super::right_pane::artifact_drag::new_artifact_drag_ghost;
     pub use super::right_pane::artifact_model::*;
-    pub use super::right_pane::artifact_sync::extract_older_turn_artifacts;
+    pub use super::right_pane::artifact_sync::{
+        extract_older_turn_artifacts, load_db_artifact_summaries,
+    };
     pub(crate) use super::right_pane::workspace_preview_cache::workspace_media_manifest_json;
+    pub use sage_gpui_core::artifacts::show_unsaved;
 }
 use self::thread_sidebar::ThreadSidebar;
 pub use self::thread_sidebar::{focusable_row, thread_agent, thread_mark};

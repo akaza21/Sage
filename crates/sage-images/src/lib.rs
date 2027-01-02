@@ -3,13 +3,17 @@ pub mod attachment;
 mod bmp;
 mod files;
 mod media_probe;
+mod media_probe_av;
 mod normalize;
 mod store;
 mod thumbnail;
 
 pub use bmp::bmp_to_png;
 pub use files::remove_image_file;
-pub use media_probe::probe_media_blob;
+pub use media_probe::{
+    ImageHeaderFormat, ImageHeaderInfo, MediaPrefixInfo, probe_image_header, probe_media_blob,
+    probe_media_prefix,
+};
 pub use normalize::{
     Bounds, Normalized, PROMPT as PROMPT_IMAGE_BOUNDS, may_be_reduced,
     normalize as normalize_image, transcript_copy,

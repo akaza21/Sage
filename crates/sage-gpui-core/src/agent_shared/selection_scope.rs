@@ -278,6 +278,30 @@ impl ActiveSelectionScope {
         let views = views.map(|views| live(views).collect()).unwrap_or_default();
         clear_selections(views, cx);
     }
+
+    /// Removes all listeners, registered views, and transient capture/hover state for `scope`
+    /// when its owning `ChatPane` releases (`#1421`).
+    pub fn release_scope(scope: SelectionScope, cx: &mut App) {
+        if !cx.has_global::<Self>() {
+            return;
+        }
+        let state = cx.global_mut::<Self>();
+        state.listeners.remove(&scope);
+        state.views.remove(&scope);
+        state.last_capture.take_if(|capture| capture.scope == scope);
+        state.dragging_scope.take_if(|dragging| *dragging == scope);
+        state.hovered_scope.take_if(|hovered| *hovered == scope);
+    }
+
+    /// Returns `(listener_count, registered_view_count)` for `scope` (contract test / leak probe).
+    pub fn scope_entry_counts(scope: SelectionScope, cx: &App) -> (usize, usize) {
+        let Some(state) = cx.try_global::<Self>() else {
+            return (0, 0);
+        };
+        let listeners = usize::from(state.listeners.contains_key(&scope));
+        let views = state.views.get(&scope).map_or(0, Vec::len);
+        (listeners, views)
+    }
 }
 
 fn live(views: &[RegisteredScopeView]) -> impl Iterator<Item = Entity<TextViewState>> {

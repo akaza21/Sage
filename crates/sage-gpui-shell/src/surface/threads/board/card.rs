@@ -37,25 +37,27 @@ impl ThreadsPage {
         };
         let thread = &self.table.threads[*index];
         let id = &thread.row.thread.thread_id;
-        let look = self.row_look(id, layout, window, cx);
+        let key = thread.row.key();
+        let row_key = self.table.row_key_for(thread.row.host_id, id);
+        let look = self.row_look(&row_key, layout, window, cx);
         let palette = look.palette;
         let dragged = self.board.destination(thread).map(|to| DraggedCard {
-            thread_id: id.clone(),
+            thread_id: row_key.clone(),
             title: thread.title.clone(),
             to: self.board.lanes[to].key.clone(),
             palette,
         });
-        let open_id = id.clone();
-        let details = self.details.get(id);
+        let open_key = row_key.clone();
+        let details = self.details.get(&key);
         let update = thread.latest_update(self.state.read(cx), details);
-        let expanded = self.expanded.contains(id);
+        let expanded = self.expanded.contains(&key);
         let sides = &thread.row.side_chats;
         let shown = if expanded { sides.as_slice() } else { &[] };
         div()
             .pb(px(12.0))
             .child(
                 v_flex()
-                    .named(format!("thread-card-{id}"))
+                    .named(format!("thread-card-{row_key}"))
                     .role(Role::ListBoxOption)
                     .aria_label(thread.spoken_title.clone())
                     .aria_selected(look.selected)
@@ -78,16 +80,16 @@ impl ThreadsPage {
                     .when(!look.selected, |card| {
                         card.hover(move |style| style.bg(palette.row_hover))
                     })
-                    .group(row_group(id))
+                    .group(row_group(&row_key))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
-                        this.click_item(&open_id, window, cx);
+                        this.click_item(&open_key, window, cx);
                     }))
-                    .map(|row| Self::with_menu(row, id, cx))
+                    .map(|row| Self::with_menu(row, &row_key, cx))
                     .when_some(dragged, |card, dragged| {
                         card.on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
                     })
-                    .child(self.render_card_place(thread, &look, cx))
+                    .child(self.render_card_place(thread, &row_key, &look, cx))
                     .child(
                         words(15.0, palette.text_primary, thread.title.clone())
                             .mt(px(8.0))
@@ -105,9 +107,16 @@ impl ThreadsPage {
                                 .line_height(ui_px(19.0)),
                         )
                     })
-                    .children(self.render_card_actions(thread, sides.len(), &look, cx))
+                    .children(self.render_card_actions(
+                        thread,
+                        &key,
+                        &row_key,
+                        sides.len(),
+                        &look,
+                        cx,
+                    ))
                     .children(shown.iter().enumerate().map(|(line, side)| {
-                        self.render_card_side_thread(id, side, line + 1 == shown.len(), &look, cx)
+                        self.render_card_side_thread(&key, side, line + 1 == shown.len(), &look, cx)
                     })),
             )
             .into_any_element()
@@ -116,11 +125,11 @@ impl ThreadsPage {
     fn render_card_place(
         &self,
         thread: &TableThread,
+        row_key: &str,
         look: &RowLook,
         cx: &Context<Self>,
     ) -> AnyElement {
         let palette = look.palette;
-        let id = &thread.row.thread.thread_id;
         let details = look.details;
         let first = match (self.board.grouping, thread.status) {
             (Grouping::Status | Grouping::Host, _) => details.project.then(|| {
@@ -154,7 +163,7 @@ impl ThreadsPage {
                 place.child(render_card_host_meta(
                     thread.row.host_id,
                     thread.host_name.clone(),
-                    thread.row.offline_cached,
+                    thread.offline_cached,
                     &palette,
                 ))
             })
@@ -165,7 +174,7 @@ impl ThreadsPage {
                     .when(look.selected || !show_host, |room| room.min_w(px(24.0)))
                     .h_full()
                     .child(
-                        render_peek_button(id, look, cx)
+                        render_peek_button(row_key, look, cx)
                             .absolute()
                             .right_0()
                             .size(px(24.0))
@@ -173,7 +182,7 @@ impl ThreadsPage {
                                 button
                                     .bg(palette.row_hover)
                                     .invisible()
-                                    .group_hover(row_group(id), |style| style.visible())
+                                    .group_hover(row_group(row_key), |style| style.visible())
                             }),
                     ),
             )
@@ -192,19 +201,20 @@ impl ThreadsPage {
                     .age(thread.row.settled_at, look.now_ms)
                     .map(|age| div().flex_shrink_0().text_size(ui_px(11.5)).child(age)),
             )
-            .child(self.more_button(id, cx).size(px(24.0)))
+            .child(self.more_button(row_key, cx).size(px(24.0)))
             .into_any_element()
     }
 
     fn render_card_actions(
         &self,
         thread: &TableThread,
+        key: &sage_gpui_core::state::ThreadKey,
+        row_key: &str,
         side_count: usize,
         look: &RowLook,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let palette = look.palette;
-        let id = &thread.row.thread.thread_id;
         let action = match thread.status {
             Some(Status::NeedsInput) => {
                 let background = palette.warning.opacity(0.08);
@@ -228,13 +238,13 @@ impl ThreadsPage {
             .h(px(26.0))
             .items_center()
             .justify_between()
-            .child(self.render_side_count(id, side_count, look, cx))
+            .child(self.render_side_count(key, row_key, side_count, look, cx))
             .when(failed, |row| {
                 row.child(status_label(Status::Failed, &palette))
             })
             .children(action.map(|(label, icon, text, background)| {
-                let open_id = id.clone();
-                card_button(&format!("thread-answer-{id}"), look)
+                let open_key = row_key.to_owned();
+                card_button(&format!("thread-answer-{row_key}"), look)
                     .aria_label(label)
                     .bg(background)
                     .text_color(text)
@@ -242,9 +252,9 @@ impl ThreadsPage {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         if asks {
-                            this.show_in_peek(&open_id, window, cx);
+                            this.show_in_peek(&open_key, window, cx);
                         } else {
-                            this.activate(&open_id, cx);
+                            this.activate(&open_key, cx);
                         }
                     }))
                     .child(label)
@@ -255,7 +265,8 @@ impl ThreadsPage {
 
     fn render_side_count(
         &self,
-        thread_id: &str,
+        key: &sage_gpui_core::state::ThreadKey,
+        row_key: &str,
         count: usize,
         look: &RowLook,
         cx: &Context<Self>,
@@ -264,13 +275,13 @@ impl ThreadsPage {
             return div().into_any_element();
         }
         let palette = look.palette;
-        let expanded = self.expanded.contains(thread_id);
-        let id = thread_id.to_owned();
+        let expanded = self.expanded.contains(key);
+        let target = key.clone();
         let label = match count {
             1 => "1 side thread".to_owned(),
             count => format!("{count} side threads"),
         };
-        card_button(&format!("thread-expand-{thread_id}"), look)
+        card_button(&format!("thread-expand-{row_key}"), look)
             .aria_label(label.clone())
             .aria_expanded(expanded)
             .ml(px(-6.0))
@@ -281,7 +292,7 @@ impl ThreadsPage {
             .hover(move |style| style.bg(palette.fill_soft))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                this.set_expanded(&id, !expanded, cx);
+                this.set_expanded(target.clone(), !expanded, cx);
             }))
             .child(tinted_icon(fold_icon(expanded), 13.0, palette.text_muted))
             .child(label)
@@ -290,7 +301,7 @@ impl ThreadsPage {
 
     fn render_card_side_thread(
         &self,
-        thread_id: &str,
+        key: &sage_gpui_core::state::ThreadKey,
         side: &SideChat,
         last: bool,
         look: &RowLook,
@@ -301,7 +312,7 @@ impl ThreadsPage {
         let title: SharedString = state.shown_chat_title(&side.chat_id).into();
         let host_name: SharedString = state.host_display_name(&side.host_id).into();
         let status = state.side_chat_status(side.host_id, side);
-        let (thread_id, chat_id) = (thread_id.to_owned(), side.chat_id.clone());
+        let (target, chat_id) = (key.clone(), side.chat_id.clone());
         h_flex()
             .named(format!("card-side-thread-{chat_id}"))
             .role(Role::Button)
@@ -318,7 +329,7 @@ impl ThreadsPage {
             .hover(move |style| style.bg(palette.fill_soft))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                this.open_card_side_thread(&thread_id, &chat_id, cx);
+                this.open_card_side_thread(&target, &chat_id, cx);
             }))
             .child(tree_connector(5.5, 16.0, 6.0, 17.0, last, palette))
             .children(status.map(|status| status_mark(status, &palette)))
@@ -341,12 +352,16 @@ impl ThreadsPage {
             .into_any_element()
     }
 
-    fn open_card_side_thread(&self, thread_id: &str, chat_id: &str, cx: &mut Context<Self>) {
+    fn open_card_side_thread(
+        &self,
+        key: &sage_gpui_core::state::ThreadKey,
+        chat_id: &str,
+        cx: &mut Context<Self>,
+    ) {
         let side = self
             .table
-            .threads
-            .iter()
-            .find(|thread| thread.row.thread.thread_id == thread_id)
+            .thread_index_of(key)
+            .map(|idx| &self.table.threads[idx])
             .and_then(|thread| {
                 thread
                     .row

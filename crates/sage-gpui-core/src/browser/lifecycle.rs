@@ -7,7 +7,9 @@
 //! (1.5 GiB). Every state transition flows through `BrowserTabLifecycle`.
 
 mod keep_alive;
+mod stats;
 pub use keep_alive::{KeepAliveRule, KeepAliveTabRef};
+pub use stats::BrowserLifecycleStats;
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -29,6 +31,8 @@ pub enum BrowserTabState {
 pub enum AwakeReason {
     Visible,
     PlayingAudio,
+    ActiveDownload,
+    Automation,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,12 +65,14 @@ pub enum LifecycleAction {
 }
 
 #[derive(Debug, Clone, Default)]
-struct TabSlot {
-    state: BrowserTabState,
+pub(super) struct TabSlot {
+    pub(super) state: BrowserTabState,
     visible: bool,
     audible: bool,
     muted: bool,
-    keep_alive: bool,
+    pub(super) active_downloads: bool,
+    pub(super) automation_active: bool,
+    pub(super) keep_alive: bool,
     hidden_since: Option<Instant>,
     frozen_since: Option<Instant>,
     pre_thawed: bool,
@@ -79,7 +85,7 @@ impl TabSlot {
     }
 
     fn has_awake_reason(&self) -> bool {
-        self.visible || self.is_playing_unmuted()
+        self.visible || self.is_playing_unmuted() || self.active_downloads || self.automation_active
     }
 
     fn sync_freeze_timer(&mut self, now: Instant) {
@@ -94,10 +100,10 @@ impl TabSlot {
 /// Deterministic single owner of browser tab lifecycle transitions (`Awake`/`Frozen`/`Unloaded`/`Waking`).
 #[derive(Debug, Clone, Default)]
 pub struct BrowserTabLifecycle {
-    policy: BrowserLifecyclePolicy,
-    tabs: HashMap<u64, TabSlot>,
+    pub(super) policy: BrowserLifecyclePolicy,
+    pub(super) tabs: HashMap<u64, TabSlot>,
     use_seq: u64,
-    transition_count: u64,
+    pub(super) transition_count: u64,
     keep_alive: keep_alive::KeepAliveState,
 }
 
@@ -127,11 +133,20 @@ impl BrowserTabLifecycle {
         let Some(slot) = self.tabs.get(&id) else {
             return Vec::new();
         };
-        let visible = slot.visible.then_some(AwakeReason::Visible);
-        let playing = slot
-            .is_playing_unmuted()
-            .then_some(AwakeReason::PlayingAudio);
-        visible.into_iter().chain(playing).collect()
+        let mut reasons = Vec::with_capacity(4);
+        if slot.visible {
+            reasons.push(AwakeReason::Visible);
+        }
+        if slot.is_playing_unmuted() {
+            reasons.push(AwakeReason::PlayingAudio);
+        }
+        if slot.active_downloads {
+            reasons.push(AwakeReason::ActiveDownload);
+        }
+        if slot.automation_active {
+            reasons.push(AwakeReason::Automation);
+        }
+        reasons
     }
 
     pub fn frozen_count(&self) -> usize {
@@ -280,6 +295,25 @@ impl BrowserTabLifecycle {
         };
         slot.audible = audible;
         slot.muted = muted;
+        if slot.state == BrowserTabState::Awake {
+            slot.sync_freeze_timer(now);
+        }
+    }
+
+    /// Protects hidden tabs with active downloads or active CDP browser automation from freezing
+    /// or eviction, arming the freeze timer immediately once both clear (`#1439`).
+    pub fn set_activity_protections(
+        &mut self,
+        id: u64,
+        active_downloads: bool,
+        automation_active: bool,
+        now: Instant,
+    ) {
+        let Some(slot) = self.tabs.get_mut(&id) else {
+            return;
+        };
+        slot.active_downloads = active_downloads;
+        slot.automation_active = automation_active;
         if slot.state == BrowserTabState::Awake {
             slot.sync_freeze_timer(now);
         }

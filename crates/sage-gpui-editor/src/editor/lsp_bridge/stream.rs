@@ -1,3 +1,6 @@
+//! Incremental LSP document edit stream, save notifications, and off-UI snapshot reuse (`#1404`).
+
+use std::ops::Range as ByteRange;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -6,75 +9,82 @@ use gpui_component::Rope;
 use lsp_types::{Range, TextDocumentSyncKind};
 use sage_core::sync::lock;
 use sage_domain::resource::ResourceRef;
-use sage_lsp::{DocumentChange, LSP_MAX_FILE_BYTES, LspActivationMode, ServerKey};
+use sage_lsp::{DocumentChangeBatch, IncrementalEdit, LSP_MAX_FILE_BYTES, ServerKey};
+use tokio::sync::Notify;
 
 use super::definitions::offset_to_utf16_position;
 
 use crate::editor::active_code::{LspDocTarget, workspace_root_for_resource};
 use crate::editor::code_tab_follow::changed_ranges_rope;
+use crate::editor::snapshot_cache::{
+    CapturedDocumentRevision, materialize_rope_snapshot, rope_to_string,
+};
 use sage_gpui_core::runtime::BackendRuntime;
 use sage_gpui_core::state::WorkbenchState;
 
 const CHANGE_DEBOUNCE: Duration = Duration::from_millis(150);
-const OPEN_CHECKS: usize = 40;
-const OPEN_CHECK_PAUSE: Duration = Duration::from_millis(25);
+const OPEN_WAIT_TIMEOUT: Duration = Duration::from_secs(1);
+const MAX_QUEUED_INCREMENTAL_EDITS: usize = 128;
 
 #[derive(Default)]
-struct StreamInner {
-    target: Option<LspDocTarget>,
-    opened: bool,
-    opening: bool,
-    generation: u64,
-    synced: Option<Rope>,
-    pending: Option<Rope>,
+pub(super) enum PendingLspEdits {
+    #[default]
+    None,
+    Exact(Vec<IncrementalEdit>),
+    FallbackDiff,
+}
+
+#[derive(Default)]
+pub(super) struct StreamInner {
+    pub(super) target: Option<LspDocTarget>,
+    pub(super) opened: bool,
+    pub(super) opening: bool,
+    pub(super) generation: u64,
+    pub(super) synced: Option<Rope>,
+    pub(super) pending: Option<Rope>,
+    pub(super) pending_snapshot: Option<CapturedDocumentRevision>,
+    pub(super) pending_edits: PendingLspEdits,
 }
 
 #[derive(Clone)]
 pub(crate) struct LspDocSync {
-    rt: BackendRuntime,
-    inner: Arc<Mutex<StreamInner>>,
-    send_gate: Arc<tokio::sync::Mutex<()>>,
+    pub(super) rt: BackendRuntime,
+    pub(super) inner: Arc<Mutex<StreamInner>>,
+    pub(super) send_gate: Arc<tokio::sync::Mutex<()>>,
+    pub(super) open_done: Arc<Notify>,
 }
 
 pub(crate) struct LspDocStream {
-    sync: LspDocSync,
-    pid: String,
+    pub(super) sync: LspDocSync,
+    pub(super) pid: String,
     pending_task: Option<tokio::task::JoinHandle<()>>,
     seen_save_rev: u64,
     awaiting_save: bool,
 }
 
 impl LspDocSync {
-    fn flush_in_background(&self) {
+    pub(super) fn flush_in_background(&self) {
         let sync = self.clone();
         self.rt
             .tokio_handle()
             .spawn(async move { sync.flush().await });
     }
 
-    fn is_opening_on_live_server(&self) -> bool {
-        let st = lock(&self.inner);
-        let Some(target) = st.target.as_ref().filter(|_| st.opening) else {
-            return false;
-        };
-        let key = ServerKey::new(&target.workspace_root, target.server_id);
-        let live = self.rt.lsp().live_servers_sync();
-        live.iter().any(|server| server.key == key)
-    }
-
     pub(crate) async fn flush_once_open(&self) -> bool {
-        for _ in 0..OPEN_CHECKS {
-            if !self.is_opening_on_live_server() {
-                break;
+        if self.is_opening_on_live_server() {
+            let notified = self.open_done.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.is_opening_on_live_server() {
+                let _ = tokio::time::timeout(OPEN_WAIT_TIMEOUT, notified).await;
             }
-            tokio::time::sleep(OPEN_CHECK_PAUSE).await;
         }
         self.flush().await
     }
 
     pub(crate) async fn flush(&self) -> bool {
         let _guard = self.send_gate.lock().await;
-        let (t, old_r, new_r) = {
+        let (t, old_r, new_r, edits, snapshot) = {
             let mut st = lock(&self.inner);
             if !st.opened {
                 return false;
@@ -83,32 +93,94 @@ impl LspDocSync {
                 return false;
             };
             let Some(n) = st.pending.take().filter(|n| *n != o) else {
+                st.pending_snapshot = None;
+                st.pending_edits = PendingLspEdits::None;
                 return true;
             };
+            let edits = std::mem::take(&mut st.pending_edits);
+            let snapshot = st.pending_snapshot.take();
             st.synced = Some(n.clone());
-            (t, o, n)
+            (t, o, n, edits, snapshot)
         };
-        let (or, nr) = changed_ranges_rope(&old_r, &new_r);
-        let range = Range::new(
-            offset_to_utf16_position(&old_r, or.start),
-            offset_to_utf16_position(&old_r, or.end),
-        );
         let key = ServerKey::new(&t.workspace_root, t.server_id);
-        let live = self.rt.lsp().live_servers_sync();
-        let is_incremental = live
-            .iter()
-            .any(|s| s.key == key && s.sync_kind == TextDocumentSyncKind::INCREMENTAL);
-        let ch = DocumentChange {
-            range: Some(range),
-            text: new_r.slice(nr).to_string(),
-            full_text: (!is_incremental).then(|| new_r.to_string()),
+        let mgr = self.rt.lsp().manager();
+        let sync_info = match self.rt.lsp().server_sync_info(&key) {
+            Some(info) => Some(info),
+            None => mgr.server_sync_info(&t.workspace_root, t.server_id).await,
         };
-        self.rt
-            .lsp()
-            .manager()
-            .change_document(&t.workspace_root, t.server_id, &t.file_path, ch)
+        let is_incremental =
+            sync_info.is_some_and(|info| info.sync_kind == TextDocumentSyncKind::INCREMENTAL);
+        let ok = if is_incremental {
+            let incremental = match edits {
+                PendingLspEdits::Exact(list) if !list.is_empty() => list,
+                _ => vec![fallback_incremental_edit(&old_r, &new_r)],
+            };
+            mgr.change_document_edits(
+                &t.workspace_root,
+                t.server_id,
+                &t.file_path,
+                DocumentChangeBatch::incremental(incremental),
+            )
             .await
             .is_ok()
+        } else {
+            let full_text = snapshot
+                .as_ref()
+                .map(|snap| materialize_rope_snapshot(snap).to_string())
+                .unwrap_or_else(|| rope_to_string(&new_r));
+            mgr.change_document_edits(
+                &t.workspace_root,
+                t.server_id,
+                &t.file_path,
+                DocumentChangeBatch::full(full_text),
+            )
+            .await
+            .is_ok()
+        };
+        if !ok {
+            let mut st = lock(&self.inner);
+            if st.target.as_ref() == Some(&t) {
+                st.pending_edits = PendingLspEdits::FallbackDiff;
+            }
+        }
+        ok
+    }
+}
+
+fn fallback_incremental_edit(old_r: &Rope, new_r: &Rope) -> IncrementalEdit {
+    let (or, nr) = changed_ranges_rope(old_r, new_r);
+    let range = Range::new(
+        offset_to_utf16_position(old_r, or.start),
+        offset_to_utf16_position(old_r, or.end),
+    );
+    IncrementalEdit {
+        range,
+        text: new_r.slice(nr).to_string(),
+    }
+}
+
+/// Coalesces an adjacent same-line pure insertion immediately following `prev` into one
+/// `IncrementalEdit` using exact UTF-16 code-unit offsets (safe for astral characters).
+fn try_coalesce_incremental_edit(list: &mut [IncrementalEdit], next: &IncrementalEdit) -> bool {
+    let Some(prev) = list.last_mut() else {
+        return false;
+    };
+    if next.range.start != next.range.end
+        || prev.text.contains(['\n', '\r'])
+        || next.text.contains(['\n', '\r'])
+    {
+        return false;
+    }
+    let prev_utf16_len = u32::try_from(prev.text.encode_utf16().count()).ok();
+    let Some(after_char) = prev_utf16_len.and_then(|n| prev.range.start.character.checked_add(n))
+    else {
+        return false;
+    };
+    if next.range.start.line == prev.range.start.line && next.range.start.character == after_char {
+        prev.text.push_str(&next.text);
+        true
+    } else {
+        false
     }
 }
 
@@ -125,6 +197,7 @@ impl LspDocStream {
                 rt,
                 inner: Arc::default(),
                 send_gate: Arc::default(),
+                open_done: Arc::new(Notify::new()),
             },
             pid,
             pending_task: None,
@@ -137,7 +210,12 @@ impl LspDocStream {
         self.sync.clone()
     }
 
-    fn stop_waiting(&mut self) {
+    pub(crate) fn is_active(&self) -> bool {
+        let st = lock(&self.sync.inner);
+        st.opened || st.opening
+    }
+
+    pub(super) fn stop_waiting(&mut self) {
         if let Some(waiting) = self.pending_task.take() {
             waiting.abort();
         }
@@ -156,6 +234,7 @@ impl LspDocStream {
         st: &WorkbenchState,
         res: &ResourceRef,
         rope: &Rope,
+        snapshot: CapturedDocumentRevision,
         saving: bool,
         dirty: bool,
     ) {
@@ -171,181 +250,57 @@ impl LspDocStream {
                 return;
             }
             let (ws, fp) = workspace_root_for_resource(st, &self.pid, res).unzip();
-            self.on_saved(ws, fp, rope);
+            self.on_saved(ws, fp, rope, snapshot);
         }
     }
 
-    pub(crate) fn sync_loaded(
+    pub(crate) fn on_edited(
         &mut self,
-        target: Option<LspDocTarget>,
-        rope: &Rope,
+        old_rope: &Rope,
+        new_rope: &Rope,
+        ranges: Option<(ByteRange<usize>, ByteRange<usize>)>,
+        snapshot: CapturedDocumentRevision,
         large: bool,
-        mode: LspActivationMode,
-        user: bool,
     ) {
         if self.sync.rt.host_for_project(&self.pid).is_remote() {
             self.close();
             lock(&self.sync.inner).target = None;
             return;
         }
-        if large || rope.len() > LSP_MAX_FILE_BYTES {
-            self.close();
-            lock(&self.sync.inner).target = target;
-            return;
-        }
-        let prev = lock(&self.sync.inner).target.clone();
-        if prev != target {
-            self.close();
-        }
-        let Some(t) = target else {
-            lock(&self.sync.inner).target = None;
-            return;
-        };
-        self.sync
-            .rt
-            .lsp()
-            .sync_workspace_mode(&t.workspace_root, mode);
-        if !mode.allows_on_demand() {
-            self.close();
-            lock(&self.sync.inner).target = Some(t);
-            return;
-        }
-        let key = ServerKey::new(&t.workspace_root, t.server_id);
-        let lsp = self.sync.rt.lsp();
-        let server_live = lsp.live_servers_sync().iter().any(|info| info.key == key);
-        if !server_live {
-            lsp.refresh_installed_for(&t.workspace_root, t.server_id);
-        }
-        let (open, reload_sync) = {
-            let mut st = lock(&self.sync.inner);
-            st.target = Some(t.clone());
-            let same = prev.as_ref() == Some(&t);
-            let open = (user || mode.allows_auto_start() || server_live)
-                && !(st.opened && same)
-                && !st.opening;
-            let reload_sync = same
-                && ((st.opened && (st.pending.is_some() || st.synced.as_ref() != Some(rope)))
-                    || st.opening);
-            if reload_sync {
-                st.pending = Some(rope.clone());
-            }
-            (open, reload_sync)
-        };
-        if open {
-            self.open_target(t, mode, user, rope.clone());
-        } else if reload_sync {
-            self.stop_waiting();
-            self.sync.flush_in_background();
-        }
-    }
-
-    pub(crate) fn on_server_started(
-        &mut self,
-        started: &[ServerKey],
-        text: &Rope,
-        plain: bool,
-        mode: LspActivationMode,
-    ) {
-        if plain || text.len() > LSP_MAX_FILE_BYTES || !mode.allows_on_demand() {
-            return;
-        }
-        let (target, opened, opening) = {
-            let st = lock(&self.sync.inner);
-            let matches = st
-                .target
-                .as_ref()
-                .is_some_and(|t| started.contains(&ServerKey::new(&t.workspace_root, t.server_id)));
-            if !matches {
-                return;
-            }
-            (st.target.clone(), st.opened, st.opening)
-        };
-        if let (Some(t), false, false) = (target, opened, opening) {
-            self.open_target(t, LspActivationMode::OnDemand, false, text.clone());
-        }
-    }
-
-    pub(crate) fn on_server_stopped(&mut self, key: &ServerKey) {
-        let matches = lock(&self.sync.inner)
-            .target
-            .as_ref()
-            .is_some_and(|t| ServerKey::new(&t.workspace_root, t.server_id) == *key);
-        if !matches {
-            return;
-        }
-        self.stop_waiting();
-        let mut st = lock(&self.sync.inner);
-        st.opened = false;
-        st.opening = false;
-        st.synced = None;
-        st.pending = None;
-        st.generation = st.generation.wrapping_add(1);
-    }
-
-    fn open_target(&self, t: LspDocTarget, m: LspActivationMode, user: bool, rope: Rope) {
-        let open_gen = {
-            let mut st = lock(&self.sync.inner);
-            if st.opened || st.opening {
-                return;
-            }
-            st.opening = true;
-            st.generation
-        };
-        let (mgr, sync) = (Arc::clone(self.sync.rt.lsp().manager()), self.sync.clone());
-        self.sync.rt.tokio_handle().spawn(async move {
-            let ok = mgr
-                .open_document(
-                    &t.workspace_root,
-                    t.server_id,
-                    m,
-                    user,
-                    &t.file_path,
-                    t.language_id,
-                    rope.to_string(),
-                )
-                .await
-                .is_ok();
-            let (stale, flush_pending) = {
-                let mut st = lock(&sync.inner);
-                if st.generation == open_gen && st.target.as_ref() == Some(&t) {
-                    st.opening = false;
-                    if ok {
-                        let newer = st.pending.as_ref().is_some_and(|p| *p != rope);
-                        if !newer {
-                            st.pending = None;
-                        }
-                        (st.opened, st.synced) = (true, Some(rope));
-                        (false, newer)
-                    } else {
-                        (false, false)
-                    }
-                } else {
-                    (ok, false)
-                }
-            };
-            if stale {
-                let _ = mgr
-                    .close_document(&t.workspace_root, t.server_id, &t.file_path)
-                    .await;
-            } else if flush_pending {
-                sync.flush().await;
-            }
-        });
-    }
-
-    pub(crate) fn on_edited(&mut self, rope: &Rope, large: bool) {
-        if self.sync.rt.host_for_project(&self.pid).is_remote() {
-            self.close();
-            lock(&self.sync.inner).target = None;
-            return;
-        }
-        if large || rope.len() > LSP_MAX_FILE_BYTES {
+        if large || new_rope.len() > LSP_MAX_FILE_BYTES {
             return self.close();
         }
         self.stop_waiting();
+        let exact_edit = ranges.map(|(old_r, new_r)| IncrementalEdit {
+            range: Range::new(
+                offset_to_utf16_position(old_rope, old_r.start),
+                offset_to_utf16_position(old_rope, old_r.end),
+            ),
+            text: new_rope.slice(new_r).to_string(),
+        });
         let ok = {
             let mut s = lock(&self.sync.inner);
-            s.pending = Some(rope.clone());
+            s.pending = Some(new_rope.clone());
+            s.pending_snapshot = Some(snapshot);
+            if s.opened {
+                match (&mut s.pending_edits, exact_edit) {
+                    (PendingLspEdits::None, Some(edit)) => {
+                        s.pending_edits = PendingLspEdits::Exact(vec![edit]);
+                    }
+                    (PendingLspEdits::Exact(list), Some(edit)) => {
+                        if !try_coalesce_incremental_edit(list, &edit) {
+                            if list.len() < MAX_QUEUED_INCREMENTAL_EDITS {
+                                list.push(edit);
+                            } else {
+                                s.pending_edits = PendingLspEdits::FallbackDiff;
+                            }
+                        }
+                    }
+                    _ => s.pending_edits = PendingLspEdits::FallbackDiff,
+                }
+            } else {
+                s.pending_edits = PendingLspEdits::FallbackDiff;
+            }
             s.opened && s.target.is_some()
         };
         if !ok {
@@ -358,33 +313,46 @@ impl LspDocStream {
         }));
     }
 
-    pub(crate) fn on_saved(&mut self, ws: Option<PathBuf>, fp: Option<PathBuf>, rope: &Rope) {
+    pub(crate) fn on_saved(
+        &mut self,
+        ws: Option<PathBuf>,
+        fp: Option<PathBuf>,
+        rope: &Rope,
+        snapshot: CapturedDocumentRevision,
+    ) {
         if self.sync.rt.host_for_project(&self.pid).is_remote() {
             return;
         }
         self.stop_waiting();
+        let rope_len = rope.len();
         let (opened, target) = {
             let mut st = lock(&self.sync.inner);
-            if rope.len() <= LSP_MAX_FILE_BYTES
+            if rope_len <= LSP_MAX_FILE_BYTES
                 && ((st.opened && (st.pending.is_some() || st.synced.as_ref() != Some(rope)))
                     || st.opening)
+                && st.pending.as_ref() != Some(rope)
             {
                 st.pending = Some(rope.clone());
+                st.pending_snapshot = Some(snapshot.clone());
+                st.pending_edits = PendingLspEdits::FallbackDiff;
             }
             (st.opened, st.target.clone())
         };
         let (sync, pid) = (self.sync.clone(), self.pid.clone());
-        let text = (rope.len() <= LSP_MAX_FILE_BYTES).then(|| rope.to_string());
         self.sync.rt.tokio_handle().spawn(async move {
             if opened && let Some(t) = target {
                 sync.flush().await;
                 let _guard = sync.send_gate.lock().await;
-                let _ = sync
-                    .rt
-                    .lsp()
-                    .manager()
-                    .save_document(&t.workspace_root, t.server_id, &t.file_path, text)
-                    .await;
+                let mgr = sync.rt.lsp().manager();
+                if let Some(info) = mgr.server_sync_info(&t.workspace_root, t.server_id).await
+                    && info.supports_did_save
+                {
+                    let text = (info.save_include_text && rope_len <= LSP_MAX_FILE_BYTES)
+                        .then(|| materialize_rope_snapshot(&snapshot).to_string());
+                    let _ = mgr
+                        .save_document(&t.workspace_root, t.server_id, &t.file_path, text)
+                        .await;
+                }
             }
             if let (Some(ws), Some(fp)) = (ws, fp) {
                 sync.rt
@@ -393,28 +361,5 @@ impl LspDocStream {
                     .await;
             }
         });
-    }
-
-    pub(crate) fn close(&mut self) {
-        self.stop_waiting();
-        let target = {
-            let mut st = lock(&self.sync.inner);
-            st.opening = false;
-            st.generation = st.generation.wrapping_add(1);
-            (st.pending, st.synced) = (None, None);
-            std::mem::take(&mut st.opened)
-                .then(|| st.target.clone())
-                .flatten()
-        };
-        if let Some(t) = target {
-            let mgr = Arc::clone(self.sync.rt.lsp().manager());
-            let send_gate = Arc::clone(&self.sync.send_gate);
-            self.sync.rt.tokio_handle().spawn(async move {
-                let _guard = send_gate.lock().await;
-                let _ = mgr
-                    .close_document(&t.workspace_root, t.server_id, &t.file_path)
-                    .await;
-            });
-        }
     }
 }

@@ -4,15 +4,12 @@ use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div, prelude::*,
     px,
 };
-use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{IconName, v_flex};
 
 use crate::agent::chat_pane::annotations::{SELECT_TEXT_COMMENT_HINT, comment_card};
-use crate::agent::chat_pane::selectable_md::{
-    SelectionCaptureCallback, SelectionScope, pane_scope_container,
-};
-use sage_gpui_core::theme::{SagePalette, ui_px};
-use sage_gpui_diagrams::mermaid::viewers::{ArtifactViewerKind, HtmlThumbKey, render_html_preview};
+use crate::agent::chat_pane::selectable_md::{SelectionCaptureCallback, SelectionScope};
+use sage_gpui_core::theme::SagePalette;
+use sage_gpui_diagrams::mermaid::viewers::{ArtifactViewerKind, HtmlThumbKey};
 use sage_gpui_diagrams::widgets::render_streaming_widget_artifact;
 
 use super::artifact_body::{
@@ -22,14 +19,14 @@ use super::artifact_body::{
 use super::artifact_diff::render_diff_mode;
 use super::artifact_explorer::render_artifact_explorer;
 use super::artifact_list::render_artifact_list;
-use super::artifact_media_live::{render_av_media_body, render_code_mode};
+use super::artifact_media_live::render_av_media_body;
 use super::artifact_menus::render_header_menu_overlay;
 use super::artifact_model::{ArtifactOrigin, ArtifactViewMode, hash_artifact_text, is_media};
 use super::artifact_sync::{HtmlLiveTarget, HtmlSlotKey, sync_html_live};
 use super::artifact_toolbar::{ArtifactHeader, pane_bounds_tracker, render_artifact_header};
-use super::artifact_writing::render_unsaved_text;
+use super::artifact_writing::{render_code_mode, render_reading, render_unsaved_text};
 use super::artifacts::ChatArtifact;
-use super::html_spatial_comments::render_html_spatial_overlay;
+use super::html_spatial_comments::render_html_live_page;
 use super::workspace_preview_cache::render_workspace_preview_fallback;
 use super::{AgentRightPane, empty_state};
 
@@ -71,7 +68,7 @@ pub(super) fn render_artifacts(
     if let ArtifactOrigin::Writing { is_patch } = sel.origin
         && !keeps_live_html
     {
-        pane.reading.show_unsaved(is_patch);
+        pane.reading.show_unsaved(is_patch, &sel.markdown);
         pane.drop_html_live_capturing_thumb(cx);
         let header = ArtifactHeader::new(pane, sel, &chat_id, sel.version);
         return v_flex()
@@ -91,6 +88,25 @@ pub(super) fn render_artifacts(
                 cx,
             ))
             .into_any_element();
+    }
+    if sel.is_metadata_only() {
+        pane.ensure_selected_artifact_hydrated(sel, cx);
+        pane.drop_html_live_capturing_thumb(cx);
+        let header = ArtifactHeader::new(pane, sel, &chat_id, sel.version);
+        let loading =
+            sage_gpui_core::loading::loading_line("rp-art-hydrating", "Loading artifact…", p);
+        return v_flex()
+            .flex_1()
+            .min_h_0()
+            .children(render_artifact_list(
+                pane, &artifacts, &sel.id, &chat_id, p, window, cx,
+            ))
+            .child(render_artifact_header(pane, sel, &header, p, cx))
+            .child(div().p(px(14.0)).child(loading))
+            .into_any_element();
+    }
+    if sel.from_db && pane.db_artifacts.needs_rehydrate(&sel.id) {
+        pane.ensure_selected_artifact_hydrated(sel, cx);
     }
     let draft = pane.artifact_editor.draft_for(&chat_id, &sel.id);
     let original = draft.map(|d| d.original.as_str()).unwrap_or(&sel.markdown);
@@ -181,35 +197,8 @@ pub(super) fn render_artifacts(
             if let Some(fallback) = render_workspace_preview_fallback(pane, sel, p, cx) {
                 render_reading(pane, fallback, None, p)
             } else {
-                let live = match &pane.html_live {
-                    Some((_, Ok(preview))) => Ok(preview),
-                    Some((_, Err(reason))) => Err(reason.as_str()),
-                    None => Err("Sandboxed preview is not running."),
-                };
-                let html = render_html_preview(&format!("rp-art-v-{}", sel.id), live, p, cx);
-                let is_drawn = live.map_or(true, |preview| preview.shows_page(cx));
-                let code = pane.reading.keeps_code_until(is_drawn).then(|| {
-                    let text = render_unsaved_text(pane, sel, p);
-                    let code = render_reading(pane, text, None, p);
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .occlude()
-                        .bg(p.window)
-                        .child(code)
-                });
-                let scroll = match &pane.html_live {
-                    Some((_, Ok(preview))) => preview.scroll_offset(cx),
-                    _ => (0.0, 0.0),
-                };
-                let spatial = render_html_spatial_overlay(pane, sel, active_version, scroll, p, cx);
-                let page = div()
-                    .size_full()
-                    .relative()
-                    .child(html)
-                    .children(code)
-                    .child(spatial);
-                with_selection_layer(pane, sel, active_version, page.into_any_element(), p, cx)
+                let page = render_html_live_page(pane, sel, active_version, p, cx);
+                with_selection_layer(pane, sel, active_version, page, p, cx)
             }
         }
         ArtifactViewMode::Preview => render_preview_mode(
@@ -308,7 +297,7 @@ fn with_selection_layer(
 
 fn render_preview_mode(
     pane: &AgentRightPane,
-    artifacts: &[ChatArtifact],
+    artifacts: &[std::sync::Arc<ChatArtifact>],
     sel: &ChatArtifact,
     version_and_hash: (u32, u64),
     current: &str,
@@ -325,8 +314,15 @@ fn render_preview_mode(
         });
     });
     let is_unsaved = matches!(sel.origin, ArtifactOrigin::Writing { .. });
-    let media_ctx = (!is_unsaved)
-        .then(|| build_media_artifact_context(pane, artifacts, sel, active_version, cx))
+    let media_ctx = (!is_unsaved && sel.kind == "Image")
+        .then(|| {
+            let images: Vec<ChatArtifact> = artifacts
+                .iter()
+                .filter(|a| a.kind == "Image")
+                .map(|a| (**a).clone())
+                .collect();
+            build_media_artifact_context(pane, &images, sel, active_version, cx)
+        })
         .flatten();
     let ws_fallback = (!is_unsaved)
         .then(|| render_workspace_preview_fallback(pane, sel, p, cx))
@@ -380,30 +376,4 @@ fn render_preview_mode(
         });
     let reading = render_reading(pane, body.into_any_element(), Some(on_selection), p);
     with_selection_layer(pane, sel, active_version, reading, p, cx)
-}
-
-fn render_reading(
-    pane: &AgentRightPane,
-    body: AnyElement,
-    on_selection: Option<SelectionCaptureCallback>,
-    p: &SagePalette,
-) -> AnyElement {
-    let scroller = div()
-        .id("rp-artifact-preview")
-        .debug_selector(|| "rp-artifact-preview".into())
-        .size_full()
-        .p(px(14.0))
-        .text_size(ui_px(13.5))
-        .line_height(ui_px(22.0))
-        .text_color(p.text_primary)
-        .overflow_y_scroll()
-        .track_scroll(&pane.reading.scroll)
-        .child(body);
-    let scope = SelectionScope::ArtifactPane;
-    pane_scope_container("rp-artifact-preview-scope", scope, on_selection)
-        .size_full()
-        .relative()
-        .child(scroller)
-        .vertical_scrollbar(&pane.reading.scroll)
-        .into_any_element()
 }
