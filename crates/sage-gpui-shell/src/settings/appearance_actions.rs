@@ -136,6 +136,39 @@ impl SettingsView {
         );
     }
 
+    pub(super) fn select_default_harness_preserving_scroll(
+        &mut self,
+        harness_id: String,
+        ordered_available_ids: &[String],
+        cx: &mut Context<Self>,
+    ) {
+        let prev_id = self.effective_default_harness_id(cx);
+        let prev_idx = prev_id
+            .as_deref()
+            .and_then(|id| ordered_available_ids.iter().position(|item| item == id));
+        let next_idx = ordered_available_ids
+            .iter()
+            .position(|item| item == &harness_id);
+        let panel_h = self
+            .default_harness_panel_bounds
+            .get()
+            .map(|b| f32::from(b.size.height))
+            .filter(|h| *h > 1.0)
+            .unwrap_or(super::harness_inline::DEFAULT_INLINE_PANEL_HEIGHT_PX);
+        let offset = self.section_scroll.offset();
+        let next_y = super::harness_inline::compensated_scroll_y_after_default_switch(
+            f32::from(offset.y),
+            prev_idx,
+            next_idx,
+            panel_h,
+        );
+        if (next_y - f32::from(offset.y)).abs() > 0.5 {
+            self.section_scroll
+                .set_offset(gpui::point(offset.x, gpui::px(next_y)));
+        }
+        self.select_default_harness(harness_id, cx);
+    }
+
     pub(super) fn select_default_harness(&mut self, harness_id: String, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
         let mut known = state.harnesses.iter();

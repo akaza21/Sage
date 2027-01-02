@@ -70,6 +70,35 @@ impl SettingsView {
         );
     }
 
+    pub(super) fn choose_and_save_harness_binary(
+        &mut self,
+        harness_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Select harness executable".into()),
+        });
+        cx.spawn_in(window, async move |view, cx| {
+            if let Ok(Ok(Some(paths))) = picked.await
+                && let Some(path) = paths.first()
+            {
+                let chosen = path.display().to_string();
+                let _ = view.update_in(cx, |view, window, cx| {
+                    if view.expanded_harness_id.as_deref() == Some(harness_id.as_str()) {
+                        set_text(&view.harness_bin_input, chosen.clone(), window, cx);
+                    }
+                    let (_, saved_cfg) = view.saved_override(&harness_id);
+                    view.persist_harness_override(&harness_id, Some(chosen), saved_cfg, false, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn browse_harness_config_dir(
         &mut self,
         window: &mut Window,

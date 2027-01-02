@@ -82,6 +82,13 @@ impl ShortcutsPage {
         page
     }
 
+    pub(super) fn set_filter(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let value = query.to_owned();
+        self.search
+            .update(cx, |input, cx| input.set_value(value, window, cx));
+        self.list_commands(cx);
+    }
+
     fn list_commands(&mut self, cx: &mut Context<Self>) {
         let wanted = self.search.read(cx).value().to_lowercase();
         let commands = all_commands().map(|command| ShortcutRow {
@@ -247,16 +254,18 @@ impl Render for ShortcutsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = self.state.read(cx).palette();
         let head = line(None, "Command".into(), "Shortcut", "Source")
-            .h(px(32.0))
+            .h(px(34.0))
+            .px(px(8.0))
             .border_b_1()
             .border_color(palette.hairline)
+            .text_color(palette.text_secondary)
             .font_weight(gpui::FontWeight::SEMIBOLD);
         let rows = self
             .rows
             .iter()
             .map(|row| self.render_row(row, palette, cx));
         v_flex()
-            .gap(px(12.0))
+            .gap(px(20.0))
             .child(section_header(
                 "Keyboard Shortcuts",
                 "Every command and the keys that run it. Double-click a row to change its keys.",
@@ -266,19 +275,21 @@ impl Render for ShortcutsPage {
                 search_box(&self.search, palette).debug_selector(|| "shortcut-search".to_owned()),
             )
             .child(
-                v_flex()
+                super::ui::linear_card(palette)
                     .text_size(ui_px(13.0))
                     .text_color(palette.text_primary)
                     .child(head)
-                    .children(rows)
-                    .when(self.rows.is_empty(), |list| {
-                        list.child(
-                            div()
-                                .p(px(8.0))
-                                .text_color(palette.text_muted)
-                                .child("No shortcut matches your search."),
-                        )
-                    }),
+                    .child(v_flex().p(px(6.0)).gap(px(1.0)).children(rows).when(
+                        self.rows.is_empty(),
+                        |list| {
+                            list.child(
+                                div()
+                                    .p(px(10.0))
+                                    .text_color(palette.text_muted)
+                                    .child("No shortcut matches your search."),
+                            )
+                        },
+                    )),
             )
             .children(self.render_record_box(palette, window, cx))
     }

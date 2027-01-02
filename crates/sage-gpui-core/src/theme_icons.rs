@@ -139,63 +139,32 @@ impl AssetSource for SageAssets {
 const ANTIGRAVITY_OFFICIAL_PNG: &[u8] =
     include_bytes!("../assets/harnesses/antigravity-official.png");
 
-const EMBEDDED_ASSETS: [(&str, &[u8]); 14] = [
-    (
-        "harnesses/claude.svg",
-        include_bytes!("../assets/harnesses/harness-claude.svg"),
-    ),
-    (
-        "harnesses/codex.svg",
-        include_bytes!("../assets/harnesses/harness-codex.svg"),
-    ),
-    (
-        "harnesses/pi.svg",
-        include_bytes!("../assets/harnesses/harness-pi.svg"),
-    ),
-    (
-        "harnesses/opencode.svg",
-        include_bytes!("../assets/harnesses/harness-opencode.svg"),
-    ),
-    (
-        "icons/sage-36.png",
-        include_bytes!("../assets/icons/sage-36.png"),
-    ),
-    (
-        "icons/sage-56.png",
-        include_bytes!("../assets/icons/sage-56.png"),
-    ),
-    (
-        "icons/sage-88.png",
-        include_bytes!("../assets/icons/sage-88.png"),
-    ),
-    (
-        "icons/sage-224.png",
-        include_bytes!("../assets/icons/sage-224.png"),
-    ),
-    (
-        "chrome/history.svg",
-        include_bytes!("../assets/chrome/history.svg"),
-    ),
-    (
-        "chrome/panel-left.svg",
-        include_bytes!("../assets/chrome/panel-left.svg"),
-    ),
-    (
-        "chrome/panel-left-open-filled.svg",
-        include_bytes!("../assets/chrome/panel-left-open-filled.svg"),
-    ),
-    (
-        "chrome/panel-right-close.svg",
-        include_bytes!("../assets/chrome/panel-right-close.svg"),
-    ),
-    (
-        "chrome/panel-right-open-filled.svg",
-        include_bytes!("../assets/chrome/panel-right-open-filled.svg"),
-    ),
-    (
-        "chrome/panel-bottom.svg",
-        include_bytes!("../assets/chrome/panel-bottom.svg"),
-    ),
+macro_rules! embedded_assets {
+    ($($key:literal => $file:literal),* $(,)?) => {
+        &[$(($key, include_bytes!(concat!("../assets/", $file)) as &[u8])),*]
+    };
+}
+
+const EMBEDDED_ASSETS: &[(&str, &[u8])] = embedded_assets![
+    "harnesses/claude.svg" => "harnesses/harness-claude.svg",
+    "harnesses/codex.svg" => "harnesses/harness-codex.svg",
+    "harnesses/pi.svg" => "harnesses/harness-pi.svg",
+    "harnesses/opencode.svg" => "harnesses/harness-opencode.svg",
+    "icons/sage-36.png" => "icons/sage-36.png",
+    "icons/sage-56.png" => "icons/sage-56.png",
+    "icons/sage-88.png" => "icons/sage-88.png",
+    "icons/sage-224.png" => "icons/sage-224.png",
+    "chrome/history.svg" => "chrome/history.svg",
+    "chrome/panel-left.svg" => "chrome/panel-left.svg",
+    "chrome/panel-left-open-filled.svg" => "chrome/panel-left-open-filled.svg",
+    "chrome/panel-right-close.svg" => "chrome/panel-right-close.svg",
+    "chrome/panel-right-open-filled.svg" => "chrome/panel-right-open-filled.svg",
+    "chrome/panel-bottom.svg" => "chrome/panel-bottom.svg",
+    "brands/google.svg" => "brands/google.svg",
+    "brands/duckduckgo.svg" => "brands/duckduckgo.svg",
+    "brands/bing.svg" => "brands/bing.svg",
+    "brands/cohere.svg" => "brands/cohere.svg",
+    "brands/nvidia.svg" => "brands/nvidia.svg",
 ];
 
 /// Cached official full-color multi-gradient Antigravity PNG image (never flattened monochrome).
@@ -367,6 +336,48 @@ pub fn sage_icon(size_px: f32) -> Img {
         _ => "icons/sage-224.png",
     };
     img(picture).size(px(size_px)).flex_shrink_0()
+}
+
+/// Renders an embedded monochrome brand SVG tinted with `color`.
+fn brand_svg(path: &'static str, size_px: f32, color: Hsla) -> AnyElement {
+    svg()
+        .path(path)
+        .size(px(size_px))
+        .text_color(color)
+        .flex_shrink_0()
+        .into_any_element()
+}
+
+/// Brand mark for Browser search engine selector tiles (`google`, `duckduckgo`, `bing`).
+pub fn search_engine_brand_icon(engine_id: &str, size_px: f32, is_dark: bool) -> AnyElement {
+    let (path, hex) = match engine_id {
+        "duckduckgo" => (
+            "brands/duckduckgo.svg",
+            if is_dark { 0xE86A42 } else { 0xC94725 },
+        ),
+        "bing" => ("brands/bing.svg", if is_dark { 0x60A5FA } else { 0x1D4ED8 }),
+        _ => (
+            "brands/google.svg",
+            if is_dark { 0x4C9DF3 } else { 0x2563EB },
+        ),
+    };
+    brand_svg(path, size_px, gpui::rgb(hex).into())
+}
+
+/// Brand mark for offline Voice models (Cohere Nano, NVIDIA Parakeet).
+pub fn voice_model_brand_icon(model_id: &str, size_px: f32, is_dark: bool) -> AnyElement {
+    let (path, hex) = if model_id.contains("parakeet") {
+        (
+            "brands/nvidia.svg",
+            if is_dark { 0x7AAE66 } else { 0x256D34 },
+        )
+    } else {
+        (
+            "brands/cohere.svg",
+            if is_dark { 0x93C5FD } else { 0x2563EB },
+        )
+    };
+    brand_svg(path, size_px, gpui::rgb(hex).into())
 }
 
 fn build_context_ring_track_svg() -> Vec<u8> {

@@ -1,188 +1,217 @@
-//! Linear `AI & agents` / `Local Agents` style Harnesses section for `SettingsView`:
-//! top `Local Agents` summary card (ready count, wizard/refresh actions, default agent selector,
-//! CLI update check) + unified grouped multi-row Linear cards (`Installed Agents`,
-//! `Needs Setup or Sign-In`, `Not Installed`, `Custom Agents`).
+//! Harnesses settings page (`A · Rows` layout):
+//! header with `Check for agents`, `Available on this device` unified card (with inline default
+//! Model & Thinking level controls), `Needs attention` section with amber alert & expandable
+//! `Review path`, collapsed `Other detected agents` disclosure, custom ACP agents, and bottom
+//! action row (`+ Add custom agent` / `Try a new thread ->`).
 
-use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, Styled, px};
-use gpui_component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
+use gpui::{
+    AnyElement, Context, Div, IntoElement, ParentElement, Styled, prelude::FluentBuilder as _, px,
+};
+use gpui_component::{ActiveTheme as _, IconName, h_flex, v_flex};
+use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::HarnessDefinition;
 use sage_host_protocol::id::HostId;
 
 use super::SettingsView;
 use super::custom_acp::render_custom_acp_section;
-use super::harness_card::{harness_pill, render_harness_row};
-use super::harness_readiness::{
-    default_selector_harnesses, summarize_harnesses, visible_harnesses_grouped,
+use super::harness_card::render_harness_row;
+use super::harness_readiness::visible_harnesses_grouped;
+use super::rows::{note_row, rows_section};
+use super::ui::{
+    action_button, disclosure_bar, divider, linear_card, page_header_with_actions, section_heading,
+    status_badge,
 };
-use super::rows::{
-    buttons, muted_text, page, row_title, rows_card, rows_section, split_row, switch_row,
-    title_and_detail,
-};
-use super::ui::{action_button, card_row, icon_action_button};
+use sage_gpui_core::loading::busy_button;
+use sage_gpui_core::state::SurfacePage;
 use sage_gpui_core::theme::SagePalette;
-use sage_gpui_core::ui::picks;
+use sage_gpui_core::ui::{picks, tinted_icon};
 
 pub(super) fn render_harnesses(
     view: &SettingsView,
     palette: SagePalette,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let (harnesses, provider_usage) = {
+    let (harnesses, provider_usage, active_host) = {
         let s = view.state.read(cx);
-        (s.harnesses.clone(), s.provider_usage.clone())
+        let host = match s.active_host_id() {
+            HostId::Local => "this device".to_owned(),
+            remote => s.host_display_name(&remote),
+        };
+        (s.harnesses.clone(), s.provider_usage.clone(), host)
     };
     let mono = cx.theme().mono_font_family.clone();
     let (ready, needs_attention, not_installed, not_supported) =
         visible_harnesses_grouped(&harnesses);
     let default_id = view.default_harness_id(&harnesses);
-    let groups = [
-        (
-            "Installed Agents",
-            "Ready for new Agent chats and background runs.",
-            ready,
-        ),
-        (
-            "Needs Setup or Sign-In",
-            "Complete authentication or resolve binary issues to enable these agents.",
-            needs_attention,
-        ),
-        (
-            "Not Installed",
-            "Install on your PATH or point Sage to a local executable.",
-            not_installed,
-        ),
-        (
-            "Not Supported Yet",
-            "Sage knows these agents, but can't start chats with them yet.",
-            not_supported,
-        ),
-    ];
-    let groups = groups.into_iter().filter(|(_, _, items)| !items.is_empty());
+    let available_ids: Vec<String> = ready.iter().map(|h| h.id.clone()).collect();
+    let is_rechecking = view.state.read(cx).is_rechecking_harnesses();
 
-    page(
-        "Harnesses",
-        "Detected coding agents, default agent selection, and custom agents.",
-        palette,
-    )
-    .child(render_local_agents_card(
-        view, &harnesses, default_id, palette, cx,
-    ))
-    .children(groups.map(|(heading, subtitle, items)| {
-        let rows = items.iter().map(|harness| {
-            let is_default = default_id == Some(harness.id.as_str());
+    let check_btn = if is_rechecking {
+        busy_button("rediscover-harnesses", "Checking…", palette).into_any_element()
+    } else {
+        action_button(
+            "rediscover-harnesses",
+            "Check for agents",
+            IconName::RefreshCw,
+            false,
+            palette,
+            picks(&view.state, |s, _, cx| s.recheck_harnesses(cx)),
+        )
+        .into_any_element()
+    };
+
+    let available_rows: Vec<AnyElement> = if ready.is_empty() {
+        vec![
+            note_row(
+                "No ready coding agents detected yet. Check for agents or add a custom agent below.",
+                palette,
+            )
+            .into_any_element(),
+        ]
+    } else {
+        ready
+            .iter()
+            .map(|harness| {
+                let is_default = default_id == Some(harness.id.as_str());
+                render_harness_row(
+                    view,
+                    harness,
+                    is_default,
+                    &available_ids,
+                    provider_usage.as_ref(),
+                    palette,
+                    &mono,
+                    cx,
+                )
+            })
+            .collect()
+    };
+
+    let needs_attention_section = (!needs_attention.is_empty()).then(|| {
+        let heading = h_flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(tinted_icon(IconName::TriangleAlert, 15.0, palette.warning))
+            .child(section_heading("Needs attention", &palette))
+            .child(status_badge(
+                needs_attention.len().to_string(),
+                palette.warning.opacity(0.14),
+                palette.warning,
+            ));
+        let rows = needs_attention.iter().map(|harness| {
             render_harness_row(
                 view,
                 harness,
-                is_default,
+                false,
+                &available_ids,
                 provider_usage.as_ref(),
                 palette,
                 &mono,
                 cx,
             )
         });
-        let heading = format!("{heading} ({})", items.len());
-        rows_section(heading, subtitle, rows, palette)
-    }))
-    .child(render_custom_acp_section(view, palette, &mono, cx))
-    .into_any_element()
+        rows_section(
+            heading,
+            "Resolve sign-in or executable path issues to enable these agents.",
+            rows,
+            palette,
+        )
+    });
+
+    let other_agents: Vec<&HarnessDefinition> =
+        not_installed.into_iter().chain(not_supported).collect();
+    let other_section = (!other_agents.is_empty()).then(|| {
+        let expanded = view.other_agents_expanded;
+        let toggle = disclosure_bar(
+            "harnesses-other-agents-toggle",
+            "Other detected agents",
+            Some(other_agents.len()),
+            expanded,
+            palette,
+            cx.listener(|this, _, _, cx| {
+                this.other_agents_expanded = !this.other_agents_expanded;
+                cx.notify();
+            }),
+        );
+        let mut card = linear_card(palette).child(toggle);
+        if expanded {
+            for harness in other_agents {
+                card = card.child(divider(palette)).child(render_harness_row(
+                    view,
+                    harness,
+                    false,
+                    &available_ids,
+                    provider_usage.as_ref(),
+                    palette,
+                    &mono,
+                    cx,
+                ));
+            }
+        }
+        card
+    });
+
+    let show_custom = !view.custom_acp_agents.is_empty() || view.custom_acp_form_open;
+    let footer = render_bottom_action_row(view, palette, cx);
+
+    v_flex()
+        .gap(px(24.0))
+        .child(page_header_with_actions(
+            "Harnesses",
+            "New chats use your default agent, model and thinking level.",
+            palette,
+            check_btn,
+        ))
+        .child(rows_section(
+            format!("Available on {active_host}"),
+            None,
+            available_rows,
+            palette,
+        ))
+        .children(needs_attention_section)
+        .children(other_section)
+        .when(show_custom, |col| {
+            col.child(render_custom_acp_section(view, palette, &mono, cx))
+        })
+        .child(footer)
+        .into_any_element()
 }
 
-fn render_local_agents_card(
+fn render_bottom_action_row(
     view: &SettingsView,
-    harnesses: &[HarnessDefinition],
-    default_id: Option<&str>,
     palette: SagePalette,
     cx: &mut Context<SettingsView>,
 ) -> Div {
-    let disabled = &view.ui_appearance.disabled_harnesses;
-    let summary = summarize_harnesses(harnesses, disabled).format_summary();
-    let usable = default_selector_harnesses(harnesses, disabled);
-    let update_check_on = view.harness_update_check;
-    let state = view.state.read(cx);
-    let heading = match state.active_host_id() {
-        HostId::Local => "Local Agents".to_owned(),
-        remote => format!("Agents on {}", state.host_display_name(&remote)),
-    };
-
-    let wizard = action_button(
-        "open-setup-wizard",
-        "Run setup wizard",
-        IconName::Bot,
+    let can_add = view.custom_acp_agents.len() < sage_acp_core::MAX_CUSTOM_ACP_AGENTS;
+    let busy = view.custom_acp_busy;
+    let add_btn = action_button(
+        "custom-acp-open-form",
+        "Add custom agent",
+        IconName::Plus,
+        busy || !can_add,
+        palette,
+        cx.listener(|this, _, window, cx| this.open_new_custom_acp_form(window, cx)),
+    );
+    let try_thread = action_button(
+        "harnesses-try-new-thread",
+        "Try a new thread",
+        IconName::ArrowRight,
         false,
         palette,
         cx.listener(|this, _, _, cx| {
-            this.state.update(cx, |s, cx| s.open_onboarding(cx));
+            this.state.update(cx, |s, cx| {
+                s.set_window_mode(WorkbenchWindowMode::Surface, cx);
+                s.open_surface_page(SurfacePage::Now, cx);
+            });
         }),
     );
-    let is_rechecking = view.state.read(cx).is_rechecking_harnesses();
-    let recheck = icon_action_button(
-        "rediscover-harnesses",
-        IconName::RefreshCw,
-        if is_rechecking {
-            "Checking installed harnesses…"
-        } else {
-            "Recheck installed harnesses"
-        },
-        is_rechecking,
-        palette,
-        picks(&view.state, |s, _, cx| s.recheck_harnesses(cx)),
-    );
-    let icon = Icon::new(IconName::Bot).size(px(15.0));
-    let icon = h_flex()
-        .size(px(30.0))
-        .rounded(px(7.0))
-        .bg(palette.row_selected)
-        .border_1()
-        .border_color(palette.hairline_strong)
-        .justify_center()
-        .flex_shrink_0()
-        .child(icon.text_color(palette.text_primary));
-    let title = h_flex()
-        .flex_1()
-        .min_w(px(200.0))
-        .gap(px(12.0))
-        .child(icon)
-        .child(title_and_detail(
-            heading,
-            muted_text(px(12.0), summary, palette),
-            palette,
-        ));
-    let summary_row = card_row().child(split_row(title, buttons([wizard, recheck])));
-
-    let default_row = (!usable.is_empty()).then(|| {
-        let pills = usable.iter().map(|harness| {
-            let active = default_id == Some(harness.id.as_str());
-            harness_pill(
-                "default-harness",
-                harness,
-                active,
-                palette.hairline_strong,
-                palette,
-                cx,
-            )
-        });
-        card_row()
-            .gap(px(10.0))
-            .child(
-                v_flex()
-                    .gap(px(2.0))
-                    .child(row_title("Default Agent", palette))
-                    .child(muted_text(
-                        px(12.0),
-                        "Selected automatically when starting a new chat.",
-                        palette,
-                    )),
-            )
-            .child(h_flex().flex_wrap().gap(px(6.0)).children(pills))
-    });
-    let update_row = switch_row(
-        "harnesses-update-check",
-        "Check for CLI updates",
-        "Periodically check release feeds for newer harness CLI versions.",
-        update_check_on,
-        palette,
-        cx.listener(move |this, _, _, cx| this.set_harness_update_check(!update_check_on, cx)),
-    );
-    let rows = [Some(summary_row), default_row, Some(update_row)];
-    rows_card(rows.into_iter().flatten(), palette)
+    h_flex()
+        .w_full()
+        .flex_wrap()
+        .justify_between()
+        .items_center()
+        .gap_2()
+        .pt(px(2.0))
+        .child(add_btn)
+        .child(try_thread)
 }

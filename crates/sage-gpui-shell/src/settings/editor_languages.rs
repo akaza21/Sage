@@ -17,8 +17,8 @@ use sage_lsp::{
     ToolKind, catalog, spec_for,
 };
 
+use self::drawer::render_lsp_dl_progress;
 use super::editor_choices::lsp_badge_meta;
-use super::render_lsp_dl_progress;
 use super::ui::{
     card_row, card_section, chevron_button, divider, linear_card, muted_text, row_title,
     status_badge, subtle_action_button, switch_control,

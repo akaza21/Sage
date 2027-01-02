@@ -1,24 +1,31 @@
 #[path = "voice_models.rs"]
-mod models;
+pub(super) mod models;
 #[path = "voice_permission.rs"]
 mod permission;
 
-use gpui::{App, Context, Div, Entity, ParentElement, Styled, px};
-use gpui_component::IconName;
-use sage_voice::{RECOMMENDED_VOICE_MODEL, VoiceModel};
+use gpui::{App, ClickEvent, Context, Div, Entity, ParentElement, Styled, px};
+use gpui_component::{IconName, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
+use sage_voice::VoiceModel;
 use sage_workbench_store::VoicePreferences;
 
 pub(super) use self::permission::VoiceRuntimeStatus;
 use super::SettingsView;
-use super::rows::{
-    choice_row, error_text, muted_text, page, rows_card, rows_section, section_with_right,
-    split_row,
+use super::nav::SettingsSection;
+use super::popovers::SettingsPopover;
+use super::rows::{error_text, muted_text, rows_section};
+use super::ui::{
+    action_button, card_row, dropdown_trigger, format_mb, icon_action_button, icon_setting_row,
+    page_header_with_actions, status_dot_label,
 };
-use super::ui::{card_row, format_mb, icon_action_button, status_badge};
+use crate::shell::all_keys_of;
+use sage_gpui_core::popover::{BoundsCell, anchor_from_button_bounds};
+use sage_gpui_core::shell_shared::keybindings::ToggleDictation;
 use sage_gpui_core::state::{VoiceUiState, WorkbenchState};
 use sage_gpui_core::theme::SagePalette;
+use sage_gpui_core::ui::key_caps;
 
-const IDLE_UNLOAD_OPTIONS: [(&str, &str, Option<u32>); 5] = [
+pub(super) const IDLE_UNLOAD_OPTIONS: [(&str, &str, Option<u32>); 5] = [
     ("voice-idle-0", "Immediate", Some(0)),
     ("voice-idle-1", "1 min", Some(60)),
     ("voice-idle-2", "5 min", Some(300)),
@@ -36,25 +43,30 @@ pub(super) fn render_voice(
     let probe = view.voice_probe.as_ref();
     let is_unsupported = probe.is_some_and(|probe| !probe.is_supported());
 
-    let (badge_label, badge_bg, badge_fg) = if let Some(label) = download_label(voice_ui) {
-        (label, palette.row_selected, palette.text_secondary)
+    let (status_label, dot_color, label_color) = if let Some(label) = download_label(voice_ui) {
+        (label, palette.accent, palette.accent_text)
     } else if view.voice_loading {
-        ("Checking…", palette.row_selected, palette.text_muted)
+        ("Checking…", palette.accent, palette.text_muted)
     } else if probe.is_some_and(VoiceRuntimeStatus::is_ready) {
-        ("Ready", palette.diff_add_bg, palette.success)
+        ("Ready", palette.success, palette.success)
     } else if is_unsupported {
-        (
-            "Unsupported platform",
-            palette.danger_surface,
-            palette.danger,
-        )
+        ("Unsupported platform", palette.danger, palette.danger)
     } else {
-        (
-            "Not downloaded",
-            palette.row_selected,
-            palette.text_secondary,
-        )
+        ("Not downloaded", palette.text_dim, palette.text_muted)
     };
+
+    let status_pill = h_flex()
+        .h(px(28.0))
+        .px(px(10.0))
+        .rounded_full()
+        .bg(if dot_color == palette.success {
+            palette.diff_add_bg
+        } else {
+            palette.well()
+        })
+        .border_1()
+        .border_color(palette.hairline)
+        .child(status_dot_label(dot_color, status_label, label_color));
 
     let refresh = icon_action_button(
         "voice-refresh",
@@ -64,88 +76,130 @@ pub(super) fn render_voice(
         palette,
         cx.listener(|this, _, _, cx| this.refresh_voice_status(cx)),
     );
-    let note = match is_unsupported {
-        true => "Offline speech is not available on this platform.",
-        false => {
-            "Downloads are verified, and no memory is used until you start dictation. Speed and accuracy were measured on a 4-core machine without a graphics card, and yours may differ."
-        }
-    };
-    let note = muted_text(px(12.0), note, palette)
-        .flex_1()
-        .min_w(px(200.0));
-    let last_row = card_row()
-        .gap(px(8.0))
-        .children(voice_ui.error.clone().map(|err| error_text(err, palette)))
-        .child(split_row(note, refresh));
-    let model_rows = models::render_model_rows(view, palette, cx)
-        .into_iter()
-        .chain([models::render_folder_row(view, palette, cx), last_row]);
 
-    let default_device = (
-        "voice-dev-default".to_owned(),
-        "System Default".to_owned(),
-        None,
-    );
-    let devices = view
-        .voice_devices
+    let mut model_rows = models::render_model_rows(view, palette, cx);
+    model_rows.push(models::render_folder_row(view, palette, cx));
+    if let Some(err) = voice_ui.error.clone() {
+        model_rows.push(card_row().child(error_text(err, palette)));
+    } else if is_unsupported {
+        model_rows.push(card_row().child(muted_text(
+            px(12.0),
+            "Offline speech is not available on this platform.",
+            palette,
+        )));
+    }
+
+    let device_label = prefs
+        .input_device_id
+        .as_deref()
+        .and_then(|id| view.voice_devices.iter().find(|d| d.id == id))
+        .map(|d| d.name.clone())
+        .unwrap_or_else(|| "System Default".to_owned());
+    let idle_label = IDLE_UNLOAD_OPTIONS
         .iter()
-        .take(6)
-        .enumerate()
-        .map(|(i, dev)| {
-            let suffix = if dev.is_default { " (default)" } else { "" };
-            let label = format!("{}{suffix}", dev.name);
-            (format!("voice-dev-{i}"), label, Some(dev.id.clone()))
-        });
-    let preference_rows = [
+        .find(|(_, _, secs)| *secs == prefs.idle_unload_secs)
+        .map_or("5 min", |(_, label, _)| *label);
+
+    let device_bounds = BoundsCell::default();
+    let device_bounds_click = device_bounds.clone();
+    let idle_bounds = BoundsCell::default();
+    let idle_bounds_click = idle_bounds.clone();
+
+    let dictation_rows = [
         permission::render_permission_row(view, palette, cx),
-        choice_row(
-            "Input Device",
+        icon_setting_row(
+            AssetIcon::Volume2,
+            "Input device",
             "Microphone used when starting dictation from the composer.",
-            [default_device].into_iter().chain(devices),
-            &prefs.input_device_id,
             palette,
-            cx,
-            |this, device, _, cx| {
-                this.change_voice_prefs("microphone", |p| p.input_device_id = device, cx);
-            },
+            dropdown_trigger(
+                "voice-input-device-dropdown",
+                "Input device",
+                device_label,
+                210.0,
+                false,
+                palette,
+                device_bounds,
+                cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    let anchor = anchor_from_button_bounds(&device_bounds_click, event.position());
+                    this.open_popover = Some((SettingsPopover::VoiceInputDevice, anchor));
+                    cx.notify();
+                }),
+            ),
         ),
-        choice_row(
-            "Idle Model Unload",
-            "Free speech engine memory automatically after inactivity.",
-            IDLE_UNLOAD_OPTIONS,
-            &prefs.idle_unload_secs,
+        icon_setting_row(
+            AssetIcon::Clock3,
+            "Unload idle model",
+            "Release speech engine memory automatically after inactivity.",
             palette,
-            cx,
-            |this, secs, _, cx| {
-                this.change_voice_prefs("voice settings", |p| p.idle_unload_secs = secs, cx);
-            },
+            dropdown_trigger(
+                "voice-idle-unload-dropdown",
+                "Unload idle model",
+                idle_label,
+                156.0,
+                false,
+                palette,
+                idle_bounds,
+                cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    let anchor = anchor_from_button_bounds(&idle_bounds_click, event.position());
+                    this.open_popover = Some((SettingsPopover::VoiceIdleUnload, anchor));
+                    cx.notify();
+                }),
+            ),
         ),
     ];
 
-    page(
-        "Voice",
-        "Offline speech-to-text models, microphone selection, and idle memory release.",
-        palette,
-    )
-    .child(section_with_right(
-        "Voice Models",
-        "Turns speech into text on this device. Your voice is not sent anywhere.",
-        status_badge(badge_label, badge_bg, badge_fg),
-        rows_card(model_rows, palette),
-        palette,
-    ))
-    .child(rows_section(
-        "Dictation Preferences",
-        "Choose your input microphone and idle memory release policy.",
-        preference_rows,
-        palette,
-    ))
-}
+    let bound_keys = all_keys_of(&ToggleDictation, cx);
+    let shortcut_controls = h_flex()
+        .items_center()
+        .flex_wrap()
+        .gap(px(8.0))
+        .children(if bound_keys.is_empty() {
+            vec![muted_text(px(12.0), "Not assigned", palette)]
+        } else {
+            bound_keys
+                .iter()
+                .map(|keys| key_caps(keys, palette))
+                .collect()
+        })
+        .child(action_button(
+            "voice-assign-shortcut",
+            "Assign shortcut",
+            IconName::ChevronRight,
+            false,
+            palette,
+            cx.listener(|this, _, window, cx| {
+                this.shortcuts.update(cx, |page, cx| {
+                    page.set_filter("dictation", window, cx);
+                });
+                this.select_section(SettingsSection::Shortcuts, cx);
+            }),
+        ));
 
-pub(super) fn recommended_size(probe: Option<&VoiceRuntimeStatus>) -> String {
-    let model = RECOMMENDED_VOICE_MODEL;
-    let status = probe.and_then(|probe| probe.of(&model));
-    format_mb(status.map_or(model.total_bytes(), |status| status.download_bytes))
+    let shortcut_row = icon_setting_row(
+        AssetIcon::Keyboard,
+        "Toggle voice dictation",
+        "Start or stop offline dictation from anywhere in Sage.",
+        palette,
+        shortcut_controls,
+    );
+
+    v_flex()
+        .gap(px(24.0))
+        .child(page_header_with_actions(
+            "Voice",
+            "Offline speech-to-text models, microphone settings, and dictation shortcut.",
+            palette,
+            h_flex().gap(px(8.0)).child(status_pill).child(refresh),
+        ))
+        .child(rows_section(
+            "Voice models",
+            "Runs locally on this device. Your voice is never sent to the cloud.",
+            model_rows,
+            palette,
+        ))
+        .child(rows_section("Dictation", None, dictation_rows, palette))
+        .child(rows_section("Shortcut", None, [shortcut_row], palette))
 }
 
 pub(super) fn download_label(voice: &VoiceUiState) -> Option<&'static str> {
@@ -204,7 +258,7 @@ pub(super) fn cancel_download(state: &Entity<WorkbenchState>, cx: &mut App) {
 }
 
 impl SettingsView {
-    fn change_voice_prefs(
+    pub(super) fn change_voice_prefs(
         &mut self,
         what: &str,
         change: impl FnOnce(&mut VoicePreferences),

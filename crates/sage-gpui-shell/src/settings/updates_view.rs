@@ -5,7 +5,7 @@ use gpui::{
     Styled as _, div, px,
 };
 use gpui_component::input::Input;
-use gpui_component::{IconName, h_flex, v_flex};
+use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
 
 use super::SettingsView;
 use super::rows::{buttons, input_well, muted_text, rows_section, split_row};
@@ -157,6 +157,15 @@ pub(super) fn render_updates_card(
 ) -> AnyElement {
     let version = env!("CARGO_PKG_VERSION");
     let (badge, badge_color, detail_banner, actions) = state_view(&view.updates.state, palette, cx);
+    let (badge_bg, badge_fg) = if badge_color == palette.success {
+        (palette.diff_add_bg, palette.success)
+    } else if badge_color == palette.accent {
+        (palette.accent_surface, palette.accent_text)
+    } else if badge_color == palette.danger {
+        (palette.danger_surface, palette.danger)
+    } else {
+        (palette.row_selected, palette.text_muted)
+    };
     let version_row = card_row().child(split_row(
         v_flex()
             .gap(px(4.0))
@@ -167,10 +176,11 @@ pub(super) fn render_updates_card(
                     .child(
                         div()
                             .text_size(ui_px(13.0))
+                            .font_medium()
                             .text_color(palette.text_primary)
                             .child(format!("Sage v{version}")),
                     )
-                    .child(status_badge(badge, badge_color.opacity(0.14), badge_color)),
+                    .child(status_badge(badge, badge_bg, badge_fg)),
             )
             .child(muted_text(
                 px(12.0),

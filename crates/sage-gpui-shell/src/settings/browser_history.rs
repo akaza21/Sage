@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use gpui::{
     Context, Div, InteractiveElement, ParentElement, SharedString, StatefulInteractiveElement,
-    Styled, div, px,
+    Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
 use sage_domain::chat::WorkbenchWindowMode;
@@ -13,7 +13,7 @@ use super::SettingsView;
 use super::browser_history_group::{
     HistoryGroup, day_section_label, group_same_day_visits, local_ymd_hm,
 };
-use super::rows::{count_badge, muted_text, note_row, row_title, rows_card, section_with_right};
+use super::rows::{count_badge, muted_text, note_row, row_title};
 use super::ui::{card_row, icon_action_button, search_box};
 use sage_gpui_core::browser::{ClearBrowsingDataRequest, clear_browsing_data, render_site_favicon};
 use sage_gpui_core::theme::{SagePalette, ui_px};
@@ -21,7 +21,7 @@ use sage_gpui_core::ui::{KeyboardStop as _, toast, words};
 
 const HISTORY_PAGE_LIMIT: u32 = 50;
 
-pub(super) fn render_browser_history_section(
+pub(super) fn render_browser_history_inline(
     view: &SettingsView,
     palette: SagePalette,
     mono: &SharedString,
@@ -29,25 +29,37 @@ pub(super) fn render_browser_history_section(
 ) -> Div {
     let bd = &view.browser_data;
     let mut rows = vec![
-        card_row().child(
-            h_flex()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .debug_selector(|| "browser-history-search".into())
-                        .child(search_box(&bd.history_search_input, palette)),
-                )
-                .child(icon_action_button(
-                    "browser-history-refresh",
-                    IconName::RefreshCw,
-                    "Refresh browsing history",
-                    bd.history_loading,
-                    palette,
-                    cx.listener(|this, _, _, cx| this.refresh_browser_history(cx)),
-                )),
-        ),
+        card_row()
+            .gap(px(8.0))
+            .child(
+                h_flex()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(row_title("Browsing history", palette))
+                    .child(count_badge(
+                        format!("{} shown", bd.history_groups.len()),
+                        palette,
+                    )),
+            )
+            .child(
+                h_flex()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .debug_selector(|| "browser-history-search".into())
+                            .child(search_box(&bd.history_search_input, palette)),
+                    )
+                    .child(icon_action_button(
+                        "browser-history-refresh",
+                        IconName::RefreshCw,
+                        "Refresh browsing history",
+                        bd.history_loading,
+                        palette,
+                        cx.listener(|this, _, _, cx| this.refresh_browser_history(cx)),
+                    )),
+            ),
     ];
 
     if bd.history_loading && bd.history_rows.is_empty() {
@@ -88,13 +100,12 @@ pub(super) fn render_browser_history_section(
         }
     }
 
-    section_with_right(
-        "Browsing History",
-        "Search, reopen, or remove visited pages from Sage's in-app browser.",
-        count_badge(format!("{} shown", bd.history_groups.len()), palette),
-        rows_card(rows, palette),
-        palette,
-    )
+    rows.into_iter()
+        .enumerate()
+        .fold(v_flex().w_full().min_w_0(), |col, (idx, row)| {
+            col.when(idx > 0, |c| c.child(super::ui::divider(palette)))
+                .child(row)
+        })
 }
 
 fn render_visit_row(

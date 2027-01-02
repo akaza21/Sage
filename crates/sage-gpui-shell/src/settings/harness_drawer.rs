@@ -64,10 +64,6 @@ pub(super) fn render_harness_drawer(
             .child(text.flex_1().min_w_0().text_color(tint))
     });
 
-    let has_version_details = harness.version.is_some()
-        || harness.bound_version.is_some()
-        || harness.latest_version.is_some()
-        || harness.update.is_some();
     v_flex()
         .w_full()
         .bg(palette.well())
@@ -148,10 +144,8 @@ pub(super) fn render_harness_drawer(
             )
         })
         .children(harness.binding_id.as_ref().and(view.harness_mcp.clone()))
-        .when(has_version_details, |col| {
-            col.child(divider(palette))
-                .child(render_version_details(harness, palette, mono, cx))
-        })
+        .child(divider(palette))
+        .child(render_version_details(view, harness, palette, mono, cx))
         .when_some(harness.sign_in.clone(), |col, sign_in| {
             let sign_hid = hid.clone();
             col.child(divider(palette)).child(
@@ -268,6 +262,7 @@ fn command_row(
 }
 
 fn render_version_details(
+    view: &SettingsView,
     harness: &HarnessDefinition,
     palette: SagePalette,
     mono: &SharedString,
@@ -284,9 +279,10 @@ fn render_version_details(
     let summary: Vec<_> = summary.into_iter().flatten().collect();
     let summary = summary.join(" · ");
     let hid = harness.id.clone();
+    let update_check_on = view.harness_update_check;
 
     v_flex()
-        .gap(px(6.0))
+        .gap(px(8.0))
         .when(!summary.is_empty(), |col| {
             col.child(meta_kv("Versions", summary, palette, mono))
         })
@@ -301,5 +297,31 @@ fn render_version_details(
                     el.child(muted_text(px(12.0), text, palette))
                 })
         })
+        .child(
+            h_flex()
+                .justify_between()
+                .gap_3()
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(1.0))
+                        .child(drawer_title("Check for CLI updates", palette))
+                        .child(muted_text(
+                            px(11.5),
+                            "Periodically check release feeds for newer harness CLI versions.",
+                            palette,
+                        )),
+                )
+                .child(super::ui::switch_control(
+                    "harnesses-update-check",
+                    "Check for CLI updates",
+                    update_check_on,
+                    palette,
+                    cx.listener(move |this, _, _, cx| {
+                        this.set_harness_update_check(!update_check_on, cx);
+                    }),
+                )),
+        )
         .into_any_element()
 }

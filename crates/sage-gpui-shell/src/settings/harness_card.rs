@@ -1,6 +1,8 @@
-//! Linear multi-row `HarnessRow` inside grouped Harnesses cards: crisp `18px` brand icon,
-//! muted version & path subtitle, calm `Enabled` toggle, subtle `Default` / `Sign in` /
-//! `Configure >` controls, inline command strip, and expandable `Configure` drawer.
+//! Redesigned `A · Rows` harness row for Settings -> Harnesses:
+//! brand icon, name, colored status dot (`Signed in` / `Ready`), blue `Default agent` pill or
+//! `Make default` (with pointer-safe scroll compensation), inline `Model` / `Thinking level`
+//! dropdowns with crisp blue left accent bar, expandable `Review path` for `Needs attention`,
+//! `Details >` full configuration drawer, and enable switch.
 
 use gpui::{
     AnyElement, Context, Div, Hsla, InteractiveElement as _, IntoElement, ParentElement,
@@ -9,27 +11,31 @@ use gpui::{
 };
 use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
 use sage_db::provider_usage::ProviderUsageSummary;
-use sage_domain::harness::{HarnessBinarySource, HarnessDefinition};
+use sage_domain::harness::HarnessDefinition;
 
 use super::SettingsView;
 use super::harness_drawer::render_harness_drawer;
-use super::harness_readiness::{
-    HarnessAuthDisplay, HarnessCardState, card_status_summary, classify_harness_auth,
-    classify_harness_readiness, format_unavailable_reason,
+use super::harness_inline::{
+    build_attention_explanation, default_agent_pill, default_left_accent_bar,
+    harness_status_indicator, render_inline_default_controls, render_needs_attention_panel,
 };
-use super::harness_strip::{InlineStripProps, render_inline_strip};
+use super::harness_readiness::{
+    HarnessAuthDisplay, HarnessCardState, classify_harness_auth, classify_harness_readiness,
+};
+use super::popovers::SettingsPopover;
 use super::rows::{copy_button, muted_text, row_title};
 use super::ui::{
     action_button, card_row, chevron_button, status_badge, subtle_action_button, switch_control,
 };
 use sage_gpui_core::theme::{SagePalette, harness_icon, ui_px};
-use sage_gpui_core::ui::KeyboardStop as _;
-use sage_gpui_core::ui::tinted_icon;
+use sage_gpui_core::ui::{KeyboardStop as _, picks, tinted_icon};
 
+#[expect(clippy::too_many_arguments, reason = "UI row builder parameters")]
 pub(super) fn render_harness_row(
     view: &SettingsView,
     harness: &HarnessDefinition,
     is_default: bool,
+    available_ids: &[String],
     provider_usage: Option<&ProviderUsageSummary>,
     palette: SagePalette,
     mono: &SharedString,
@@ -39,102 +45,118 @@ pub(super) fn render_harness_row(
     let supported = card_state != HarnessCardState::NotSupported;
     let enabled = view.ui_appearance.is_harness_enabled(&harness.id);
     let (saved_bin, saved_cfg) = view.saved_override(&harness.id);
-    let is_custom_bin = harness.binary_source == Some(HarnessBinarySource::Override);
-    let has_custom_cfg = saved_cfg.is_some();
-    let configurable = (supported || saved_bin.is_some() || has_custom_cfg)
+    let configurable = (supported || saved_bin.is_some() || saved_cfg.is_some())
         && sage_acp_core::known_harness_spec(&harness.id).is_some();
-    let expanded = configurable && view.expanded_harness_id.as_deref() == Some(harness.id.as_str());
-    let unusable_choice = view
-        .unusable_harness_paths
-        .iter()
-        .find(|path| saved_bin.as_ref() == Some(*path));
+    let details_open =
+        configurable && view.expanded_harness_id.as_deref() == Some(harness.id.as_str());
+    let needs_attention = matches!(
+        card_state,
+        HarnessCardState::NeedsSetup | HarnessCardState::NeedsSignIn
+    );
+    let review_open =
+        needs_attention && view.review_path_harness_id.as_deref() == Some(harness.id.as_str());
     let auth_display = classify_harness_auth(harness, card_state, provider_usage);
-    let show_default_badge = is_default
+    let show_signed_in = auth_display == HarnessAuthDisplay::SignedIn;
+    let show_default = is_default
         && enabled
         && matches!(
             card_state,
             HarnessCardState::Ready | HarnessCardState::Detecting | HarnessCardState::NeedsSignIn
         );
-    let summary = card_status_summary(harness, card_state);
-
-    let version_text = if harness.version_checking {
-        None
-    } else {
-        harness.version.as_ref().map(|v| format!("v{v}"))
-    };
+    let can_set_default = card_state == HarnessCardState::Ready && enabled && !show_default;
+    let can_sign_in = auth_display == HarnessAuthDisplay::NeedsSignIn && harness.sign_in.is_some();
+    let copy_install_cmd = (card_state == HarnessCardState::NotInstalled)
+        .then(|| harness.install_command.clone())
+        .flatten();
+    let version_text = (!harness.version_checking)
+        .then(|| harness.version.as_ref().map(|v| format!("v{v}")))
+        .flatten();
     let update_pill = harness
         .update
         .as_ref()
         .map(|u| format!("Update {}", u.latest_version));
-    let display_path = harness.resolved_path.clone();
 
-    let subtitle_text = match card_state {
-        HarnessCardState::Ready => display_path.clone().unwrap_or_else(|| summary.clone()),
-        _ => summary,
-    };
-    let subtitle_is_path = card_state == HarnessCardState::Ready && display_path.is_some();
-
-    let status_pill = match card_state {
-        HarnessCardState::Detecting => {
-            Some(("Checking…", palette.row_selected, palette.text_muted))
-        }
-        HarnessCardState::NeedsSignIn => {
-            Some(("Needs sign-in", palette.row_selected, palette.warning))
-        }
-        HarnessCardState::NeedsSetup => {
-            Some(("Needs setup", palette.danger_surface, palette.danger))
-        }
-        _ => None,
-    };
-
+    let status_indicator = harness_status_indicator(harness, card_state, show_signed_in, palette);
     let hid = harness.id.clone();
+    let review_hid = harness.id.clone();
     let toggle_hid = harness.id.clone();
     let set_default_hid = harness.id.clone();
     let sign_in_hid = harness.id.clone();
-    let copy_install_cmd = (card_state == HarnessCardState::NotInstalled)
-        .then(|| harness.install_command.clone())
-        .flatten();
-    let can_set_default = card_state == HarnessCardState::Ready && enabled && !show_default_badge;
-    let show_signed_in_pill = auth_display == HarnessAuthDisplay::SignedIn;
-    let can_sign_in = auth_display == HarnessAuthDisplay::NeedsSignIn && harness.sign_in.is_some();
-    let inline_issue = (card_state == HarnessCardState::NeedsSetup)
-        .then(|| harness.unavailable_reason.map(format_unavailable_reason))
-        .flatten()
-        .map(str::to_owned)
-        .into_iter()
-        .chain(unusable_choice.map(|chosen| {
-            let instead = if harness.resolved_path.is_some() {
-                "Sage uses the copy it found instead."
-            } else {
-                "Sage found no other copy."
-            };
-            format!("The program you chose is missing or cannot be used: {chosen}. {instead} Open Configure to choose again.")
-        }))
-        .reduce(|setup, choice| format!("{setup} {choice}"));
-    let inline_signin_cmd = (card_state == HarnessCardState::NeedsSignIn)
-        .then(|| harness.sign_in.as_ref().map(|s| s.command.clone()))
-        .flatten()
-        .filter(|c| !c.trim().is_empty());
-    let inline_install_cmd = (card_state == HarnessCardState::NotInstalled)
-        .then(|| harness.install_command.clone())
-        .flatten()
-        .filter(|c| !c.trim().is_empty());
+    let avail_for_click = available_ids.to_vec();
 
-    let has_strip = inline_issue.is_some()
-        || inline_signin_cmd.is_some()
-        || inline_install_cmd.is_some()
-        || (card_state != HarnessCardState::Ready && display_path.is_some())
-        || is_custom_bin
-        || has_custom_cfg;
-    let dimmed = (!enabled || card_state == HarnessCardState::NotInstalled) && !expanded;
+    let unavailable = matches!(
+        card_state,
+        HarnessCardState::NotInstalled | HarnessCardState::NeedsSetup
+    );
+    let dimmed =
+        (!enabled || card_state == HarnessCardState::NotInstalled) && !details_open && !review_open;
+
+    let inline_defaults = show_default.then(|| {
+        let models = if view.harness_models_for.as_deref() == Some(harness.id.as_str()) {
+            view.harness_models.as_slice()
+        } else {
+            &[]
+        };
+        let entity_models = cx.entity();
+        let entity_effort = cx.entity();
+        render_inline_default_controls(
+            "hc",
+            models,
+            view.harness_models_loading,
+            view.configured_default_model_id.as_deref(),
+            view.configured_default_effort.as_deref(),
+            view.default_harness_panel_bounds.clone(),
+            palette,
+            move |anchor, _, cx| {
+                entity_models.update(cx, |this, cx| {
+                    this.open_popover = Some((SettingsPopover::HarnessModel, anchor));
+                    cx.notify();
+                });
+            },
+            move |anchor, _, cx| {
+                entity_effort.update(cx, |this, cx| {
+                    this.open_popover = Some((SettingsPopover::HarnessEffort, anchor));
+                    cx.notify();
+                });
+            },
+        )
+    });
+
+    let review_panel = review_open.then(|| {
+        let unusable = view
+            .unusable_harness_paths
+            .iter()
+            .find(|p| saved_bin.as_ref() == Some(*p));
+        let explanation = build_attention_explanation(harness, card_state, unusable);
+        let path_display = harness.resolved_path.clone().or_else(|| saved_bin.clone());
+        let choose_hid = harness.id.clone();
+        render_needs_attention_panel(
+            "hc",
+            harness,
+            explanation,
+            path_display,
+            view.state.clone(),
+            palette,
+            mono,
+            cx.listener(move |this, _, window, cx| {
+                this.choose_and_save_harness_binary(choose_hid.clone(), window, cx);
+            }),
+            picks(&view.state, |s, _, cx| s.recheck_harnesses(cx)),
+        )
+    });
 
     v_flex()
+        .relative()
         .w_full()
         .min_w_0()
         .when(dimmed, |el| el.opacity(0.76))
+        .when(show_default, |el| {
+            el.bg(palette.accent_surface.opacity(0.28))
+                .child(default_left_accent_bar(palette))
+        })
         .child(
             card_row()
-                .gap(px(10.0))
+                .gap(px(8.0))
                 .child(
                     h_flex()
                         .w_full()
@@ -147,7 +169,7 @@ pub(super) fn render_harness_row(
                         .child(
                             h_flex()
                                 .flex_1()
-                                .min_w(px(220.0))
+                                .min_w(px(210.0))
                                 .items_center()
                                 .gap(px(12.0))
                                 .child(
@@ -156,54 +178,28 @@ pub(super) fn render_harness_row(
                                         .child(harness_icon(harness, 18.0, &palette)),
                                 )
                                 .child(
-                                    v_flex()
+                                    h_flex()
                                         .flex_1()
                                         .min_w_0()
-                                        .gap(px(2.0))
-                                        .child(
-                                            h_flex()
-                                                .items_center()
-                                                .flex_wrap()
-                                                .gap(px(6.0))
-                                                .child(row_title(harness.name.clone(), palette))
-                                                .when_some(version_text, |el, ver| {
-                                                    el.child(
-                                                        muted_text(px(11.5), ver, palette)
-                                                            .font_family(mono.clone()),
-                                                    )
-                                                })
-                                                .when(show_default_badge, |el| {
-                                                    el.child(status_badge(
-                                                        "Default",
-                                                        palette.accent_surface,
-                                                        palette.accent_text,
-                                                    ))
-                                                })
-                                                .when(show_signed_in_pill, |el| {
-                                                    el.child(status_badge(
-                                                        "Signed in",
-                                                        palette.diff_add_bg,
-                                                        palette.success,
-                                                    ))
-                                                })
-                                                .when_some(status_pill, |el, (label, bg, fg)| {
-                                                    el.child(status_badge(label, bg, fg))
-                                                })
-                                                .when_some(update_pill, |el, up| {
-                                                    el.child(status_badge(
-                                                        up,
-                                                        palette.accent_surface,
-                                                        palette.accent_text,
-                                                    ))
-                                                }),
-                                        )
-                                        .child(
-                                            muted_text(px(12.0), subtitle_text, palette)
-                                                .line_height(ui_px(16.5))
-                                                .when(subtitle_is_path, |el| {
-                                                    el.font_family(mono.clone()).truncate()
-                                                }),
-                                        ),
+                                        .flex_wrap()
+                                        .items_center()
+                                        .gap_x(px(8.0))
+                                        .gap_y(px(2.0))
+                                        .child(row_title(harness.name.clone(), palette))
+                                        .when_some(version_text, |el, ver| {
+                                            el.child(
+                                                muted_text(px(11.5), ver, palette)
+                                                    .font_family(mono.clone()),
+                                            )
+                                        })
+                                        .child(status_indicator)
+                                        .when_some(update_pill, |el, up| {
+                                            el.child(status_badge(
+                                                up,
+                                                palette.accent_surface,
+                                                palette.accent_text,
+                                            ))
+                                        }),
                                 ),
                         )
                         .child(
@@ -213,14 +209,16 @@ pub(super) fn render_harness_row(
                                 .gap(px(6.0))
                                 .flex_shrink_0()
                                 .max_w_full()
+                                .when(show_default, |row| row.child(default_agent_pill(palette)))
                                 .when(can_set_default, |row| {
                                     row.child(subtle_action_button(
                                         format!("hc-set-default-{}", harness.id),
                                         "Make default",
                                         palette,
                                         cx.listener(move |this, _, _, cx| {
-                                            this.select_default_harness(
+                                            this.select_default_harness_preserving_scroll(
                                                 set_default_hid.clone(),
+                                                &avail_for_click,
                                                 cx,
                                             );
                                         }),
@@ -240,14 +238,35 @@ pub(super) fn render_harness_row(
                                         }),
                                     ))
                                 })
+                                .when(needs_attention, |row| {
+                                    row.child(chevron_button(
+                                        format!("hc-review-path-{}", harness.id),
+                                        if review_open {
+                                            "Hide details"
+                                        } else {
+                                            "Review path"
+                                        },
+                                        review_open,
+                                        palette,
+                                        cx.listener(move |this, _, _, cx| {
+                                            if this.review_path_harness_id.as_deref()
+                                                == Some(review_hid.as_str())
+                                            {
+                                                this.review_path_harness_id = None;
+                                            } else {
+                                                this.review_path_harness_id =
+                                                    Some(review_hid.clone());
+                                            }
+                                            cx.notify();
+                                        }),
+                                    ))
+                                })
                                 .when_some(copy_install_cmd, |row, cmd| {
-                                    let id = format!("hc-card-install-{}", harness.id);
-                                    let told = "Copied install command.";
                                     row.child(copy_button(
-                                        id,
+                                        format!("hc-card-install-{}", harness.id),
                                         "Copy install",
                                         cmd,
-                                        told,
+                                        "Copied install command.",
                                         palette,
                                         cx,
                                     ))
@@ -255,8 +274,12 @@ pub(super) fn render_harness_row(
                                 .when(configurable, |row| {
                                     row.child(chevron_button(
                                         format!("hc-cfg-toggle-{}", harness.id),
-                                        if expanded { "Close" } else { "Configure" },
-                                        expanded,
+                                        if details_open {
+                                            "Hide details"
+                                        } else {
+                                            "Details"
+                                        },
+                                        details_open,
                                         palette,
                                         cx.listener(move |this, _, window, cx| {
                                             this.toggle_harness_config(hid.clone(), window, cx);
@@ -264,65 +287,39 @@ pub(super) fn render_harness_row(
                                     ))
                                 })
                                 .when(supported, |row| {
-                                    row.child(div().pl(px(4.0)).child({
-                                        // S-019 / N-014: uninstalled or NeedsSetup harnesses show toggle OFF and disabled.
-                                        let unavailable = matches!(
-                                            card_state,
-                                            HarnessCardState::NotInstalled
-                                                | HarnessCardState::NeedsSetup
-                                        );
-                                        let sw_on = !unavailable && enabled;
-                                        let toggled_name = harness.name.clone();
-                                        let sw = switch_control(
-                                            format!("hc-enable-{}", harness.id),
-                                            format!("Use {}", harness.name),
-                                            sw_on,
-                                            palette,
-                                            cx.listener(move |this, _, _, cx| {
-                                                if !unavailable {
-                                                    this.toggle_harness_enabled(
-                                                        toggle_hid.clone(),
-                                                        &toggled_name,
-                                                        cx,
-                                                    );
-                                                }
-                                            }),
-                                        );
-                                        if unavailable {
-                                            div().opacity(0.45).child(sw).into_any_element()
-                                        } else {
-                                            sw.into_any_element()
-                                        }
+                                    let sw_on = !unavailable && enabled;
+                                    let toggled_name = harness.name.clone();
+                                    let sw = switch_control(
+                                        format!("hc-enable-{}", harness.id),
+                                        format!("Use {}", harness.name),
+                                        sw_on,
+                                        palette,
+                                        cx.listener(move |this, _, _, cx| {
+                                            if !unavailable {
+                                                this.toggle_harness_enabled(
+                                                    toggle_hid.clone(),
+                                                    &toggled_name,
+                                                    cx,
+                                                );
+                                            }
+                                        }),
+                                    );
+                                    row.child(div().pl(px(4.0)).child(if unavailable {
+                                        div().opacity(0.45).child(sw).into_any_element()
+                                    } else {
+                                        sw.into_any_element()
                                     }))
                                 }),
                         ),
                 )
-                .when(has_strip, |el| {
-                    el.child(render_inline_strip(
-                        harness,
-                        InlineStripProps {
-                            display_path: if subtitle_is_path && !is_custom_bin && !has_custom_cfg {
-                                None
-                            } else {
-                                display_path
-                            },
-                            is_custom_bin,
-                            has_custom_cfg,
-                            inline_issue,
-                            inline_signin_cmd,
-                            inline_install_cmd,
-                        },
-                        palette,
-                        mono,
-                        cx,
-                    ))
-                }),
+                .children(inline_defaults)
+                .children(review_panel),
         )
-        .when(expanded, |el| {
+        .when(details_open, |el| {
             el.child(render_harness_drawer(
                 view,
                 harness,
-                show_signed_in_pill,
+                show_signed_in,
                 palette,
                 mono,
                 cx,
@@ -353,7 +350,7 @@ pub(super) fn harness_pill(
         .cursor_pointer()
         .when(active, |el| {
             el.bg(palette.row_selected)
-                .border_color(palette.hairline_strong)
+                .border_color(palette.accent)
                 .text_color(palette.text_primary)
                 .font_medium()
         })
@@ -374,6 +371,6 @@ pub(super) fn harness_pill(
         .child(harness_icon(harness, 14.0, &palette))
         .child(div().text_size(ui_px(12.0)).child(harness.name.clone()))
         .when(active, |el| {
-            el.child(tinted_icon(IconName::Check, 11.5, palette.accent_text))
+            el.child(tinted_icon(IconName::Check, 11.5, palette.accent))
         })
 }

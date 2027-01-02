@@ -9,7 +9,6 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{IconName, StyledExt as _, h_flex, input::InputState, v_flex};
-use gpui_kit_assets::IconName as AssetIcon;
 use sage_workbench_store::Visit;
 
 use super::SettingsView;
@@ -67,6 +66,7 @@ impl BrowserDataState {
 pub(super) fn render_browser_privacy_section(
     view: &SettingsView,
     palette: SagePalette,
+    mono: &gpui::SharedString,
     cx: &mut Context<SettingsView>,
 ) -> Div {
     let bd = &view.browser_data;
@@ -77,21 +77,31 @@ pub(super) fn render_browser_privacy_section(
             || (all_time && (bd.clear_cookies || bd.clear_cache)));
 
     let mut card = linear_card(palette).child(setting_row(
-        "Clear browsing data",
-        "Remove browsing history by time range, or clear all cookies, sign-ins, and cached files.",
+        "Browsing data",
+        "Review visited pages or clear browsing history, cookies, cache, and download entries.",
         palette,
         action_button(
             "browser-open-clear-data",
             if bd.clear_modal_open {
-                "Close"
+                "Hide"
             } else {
-                "Clear browsing data…"
+                "Review…"
             },
-            AssetIcon::Trash,
+            if bd.clear_modal_open {
+                IconName::ChevronUp
+            } else {
+                IconName::ChevronRight
+            },
             bd.clear_busy,
             palette,
             cx.listener(|this, _, _, cx| {
                 this.browser_data.clear_modal_open = !this.browser_data.clear_modal_open;
+                if this.browser_data.clear_modal_open
+                    && this.browser_data.history_rows.is_empty()
+                    && !this.browser_data.history_loading
+                {
+                    this.refresh_browser_history(cx);
+                }
                 cx.notify();
             }),
         ),
@@ -242,15 +252,16 @@ pub(super) fn render_browser_privacy_section(
                             .read_as_disabled(!can_clear),
                     ),
             );
-        card = card.child(divider(palette)).child(card_row().child(modal));
+        card = card
+            .child(divider(palette))
+            .child(card_row().child(modal))
+            .child(divider(palette))
+            .child(super::browser_history::render_browser_history_inline(
+                view, palette, mono, cx,
+            ));
     }
 
-    card_section(
-        "Privacy & Site Data",
-        Some("Manage cookies, cached files, and browsing history for the in-app browser."),
-        card,
-        palette,
-    )
+    card_section("Privacy", None, card, palette)
 }
 
 fn data_type_checkbox(

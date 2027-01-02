@@ -20,7 +20,8 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let closed = self.confirming.take().is_some()
+        let closed = self.open_popover.take().is_some()
+            || self.confirming.take().is_some()
             || self.close_open_part(cx)
             || self.clear_search(window, cx);
         if closed {
@@ -50,7 +51,19 @@ impl SettingsView {
             }
             Some(SettingsSection::Harnesses) => {
                 self.close_custom_acp_form_keeping_draft()
+                    || self.review_path_harness_id.take().is_some()
                     || self.close_harness_details_keeping_draft()
+            }
+            Some(SettingsSection::Voice) => self.expanded_voice_model_id.take().is_some(),
+            Some(SettingsSection::Passwords) => {
+                std::mem::take(&mut self.passwords_vault_open)
+                    || std::mem::take(&mut self.passwords_import_open)
+                    || std::mem::take(&mut self.passwords_providers_open)
+            }
+            Some(SettingsSection::RemoteHosts) => {
+                std::mem::take(&mut self.remote_hosts.form_open)
+                    || std::mem::take(&mut self.remote_hosts.pair_open)
+                    || std::mem::take(&mut self.remote_hosts.sharing_open)
             }
             _ => false,
         }
