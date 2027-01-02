@@ -100,22 +100,56 @@ impl WorkbenchState {
         cx.notify();
     }
 
-    /// Opens Settings directly on `section` (e.g. `Harnesses`, `Voice`, `Appearance`).
+    pub(super) fn capture_settings_origin(&mut self) {
+        if !self.settings_page_open() {
+            self.settings_origin = self.capture_return_origin();
+        }
+    }
+
+    /// Unified Settings entry point: routes to Surface Settings, targeting the `Editor` section
+    /// when invoked from Editor mode, and records the originating view/file for Back/Escape return.
+    pub fn open_unified_settings(&mut self, cx: &mut Context<Self>) {
+        let from_editor = self.window_mode == sage_domain::chat::WorkbenchWindowMode::Editor;
+        self.capture_settings_origin();
+        if from_editor {
+            self.requested_settings_section = Some(SettingsSection::Editor);
+            self.requested_browser_target = None;
+            self.settings_section_rev = self.settings_section_rev.wrapping_add(1);
+        }
+        self.open_settings_page(cx);
+    }
+
+    /// Returns from Surface Settings to the originating mode/view/file (`<- Back` or `Escape`).
+    pub fn return_from_settings(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.settings_page_open() {
+            return false;
+        }
+        if let Some(origin) = self.settings_origin.take() {
+            self.restore_return_origin(origin, cx);
+            return true;
+        }
+        if self.can_navigate_back() {
+            self.navigate_back(cx);
+        } else {
+            self.set_window_mode(sage_domain::chat::WorkbenchWindowMode::Agent, cx);
+        }
+        true
+    }
+
+    /// Opens Settings directly on `section` (e.g. `Harnesses`, `Voice`, `Appearance`, `Editor`).
     pub fn open_settings_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
+        self.capture_settings_origin();
         self.requested_settings_section = Some(section);
         if section != SettingsSection::Browser {
             self.requested_browser_target = None;
         }
         self.settings_section_rev = self.settings_section_rev.wrapping_add(1);
-        if section == SettingsSection::Editor {
-            self.open_settings(cx);
-        } else {
-            self.open_settings_page(cx);
-        }
+        self.open_settings_page(cx);
     }
 
     /// Opens Surface Settings directly on `Editor -> Languages`.
     pub fn open_editor_languages_settings(&mut self, cx: &mut Context<Self>) {
+        self.capture_settings_origin();
         self.requested_settings_section = Some(SettingsSection::Editor);
         self.requested_browser_target = None;
         self.settings_section_rev = self.settings_section_rev.wrapping_add(1);

@@ -136,49 +136,85 @@ fn mode_switch_and_viewport_gated_chrome(cx: &mut TestAppContext) {
         h.settle();
         assert_eq!(h.read(|s| s.window_mode), WorkbenchWindowMode::Surface);
         assert!(!h.shows("titlebar-new-thread"));
+        assert!(h.shows("titlebar-toggle-sidebar"));
+        assert!(h.shows("titlebar-nav-back"));
+        assert!(h.shows("titlebar-nav-forward"));
+        assert!(h.shows("titlebar-settings"));
 
+        // Surface Threads shows New thread; Surface Settings hides it.
         h.state.update(h.vcx, |s, cx| {
             s.open_surface_page(SurfacePage::Threads, cx);
         });
         h.settle();
         assert!(h.shows("titlebar-new-thread"));
 
+        h.click("titlebar-settings");
+        assert_eq!(h.read(|s| s.surface_page), SurfacePage::Settings);
+        assert!(!h.shows("titlebar-new-thread"));
+
         // Switch to Agent mode via titlebar mode-toggle button.
         h.click("mode-toggle-agent");
         assert_eq!(h.read(|s| s.window_mode), WorkbenchWindowMode::Agent);
         assert!(h.shows("titlebar-thread"));
+        assert!(h.shows("titlebar-new-thread"));
         assert!(h.shows("titlebar-right-pane"));
         assert!(!h.shows("titlebar-chat-search"));
         assert!(!h.shows("titlebar-new-chat"));
+        let new_thread = h.vcx.debug_bounds("titlebar-new-thread").unwrap();
+        let right_pane = h.vcx.debug_bounds("titlebar-right-pane").unwrap();
+        assert!(
+            new_thread.right() <= right_pane.left(),
+            "Agent New thread must sit immediately left of Preview & artifacts"
+        );
 
-        // Collapsing sidebar reveals chat search & new chat buttons.
+        // Collapsing sidebar in Agent must NOT add duplicate chat-search or new-chat icons.
         h.state.update(h.vcx, |s, cx| s.toggle_sidebar(cx));
         h.settle();
-        assert!(h.shows("titlebar-chat-search"));
-        assert!(h.shows("titlebar-new-chat"));
+        assert!(!h.shows("titlebar-chat-search"));
+        assert!(!h.shows("titlebar-new-chat"));
+        assert!(h.shows("titlebar-new-thread"));
 
         // Switch to Editor mode via titlebar mode-toggle button.
         h.click("mode-toggle-editor");
         assert_eq!(h.read(|s| s.window_mode), WorkbenchWindowMode::Editor);
+        assert!(h.shows("titlebar-toggle-sidebar"));
+        assert!(h.shows("titlebar-nav-back"));
+        assert!(h.shows("titlebar-nav-forward"));
         assert!(h.shows("injected-editor-menus"));
-        assert!(h.shows("titlebar-layout"));
-        assert!(h.shows("titlebar-toggle-bottom-panel"));
-
-        // Below 1240px (>= 860px): layout button hides, bottom panel button stays.
-        h.vcx.simulate_resize(size(px(1000.0), px(800.0)));
-        h.settle();
         assert!(!h.shows("titlebar-layout"));
         assert!(h.shows("titlebar-toggle-bottom-panel"));
 
-        // Below 860px: bottom panel button also hides.
+        // Verify exact pinned left ordering in Editor: Toggle sidebar -> Mode pill -> Back -> Forward -> Menus.
+        let sidebar = h.vcx.debug_bounds("titlebar-toggle-sidebar").unwrap();
+        let surface_seg = h.vcx.debug_bounds("mode-toggle-surface").unwrap();
+        let editor_seg = h.vcx.debug_bounds("mode-toggle-editor").unwrap();
+        let back = h.vcx.debug_bounds("titlebar-nav-back").unwrap();
+        let fwd = h.vcx.debug_bounds("titlebar-nav-forward").unwrap();
+        let menus = h.vcx.debug_bounds("injected-editor-menus").unwrap();
+        assert!(sidebar.right() <= surface_seg.left());
+        assert!(editor_seg.right() <= back.left());
+        assert!(back.right() <= fwd.left());
+        assert!(fwd.right() <= menus.left());
+
+        // Below 860px: Toggle sidebar, Back, Forward, and Bottom Panel all remain visible.
         h.vcx.simulate_resize(size(px(800.0), px(800.0)));
         h.settle();
+        assert!(h.shows("titlebar-toggle-sidebar"));
+        assert!(h.shows("titlebar-nav-back"));
+        assert!(h.shows("titlebar-nav-forward"));
         assert!(!h.shows("titlebar-layout"));
-        assert!(!h.shows("titlebar-toggle-bottom-panel"));
+        assert!(h.shows("titlebar-toggle-bottom-panel"));
 
-        // Switch back to Surface mode via toggle.
-        h.click("mode-toggle-surface");
-        assert_eq!(h.read(|s| s.window_mode), WorkbenchWindowMode::Surface);
+        // Clicking Settings from Editor routes to Surface Settings on the Editor section.
+        h.click("titlebar-settings");
+        assert_eq!(
+            h.read(|s| (s.window_mode, s.surface_page, s.requested_settings_section)),
+            (
+                WorkbenchWindowMode::Surface,
+                SurfacePage::Settings,
+                Some(sage_gpui_core::state::SettingsSection::Editor)
+            )
+        );
     });
 }
 
@@ -253,5 +289,58 @@ fn global_recording_banner_shows_across_all_modes_and_stops_dictation(cx: &mut T
         h.click("titlebar-recording-stop");
         assert!(!h.read(|s| s.is_recording()));
         assert!(!h.shows("titlebar-recording"));
+    });
+}
+
+#[gpui::test]
+fn mode_toggle_supports_keyboard_arrow_navigation_and_pinned_x8_sidebar(cx: &mut TestAppContext) {
+    with_harness(cx, |h, project_id, chats| {
+        h.state.update(h.vcx, |s, cx| {
+            s.select_chat_in_project(project_id, chats[0].clone(), cx);
+            s.set_window_mode(WorkbenchWindowMode::Surface, cx);
+        });
+        h.settle();
+
+        // Toggle sidebar stays pinned at x = 8px across Surface, Agent, and Editor.
+        for mode in [
+            WorkbenchWindowMode::Surface,
+            WorkbenchWindowMode::Agent,
+            WorkbenchWindowMode::Editor,
+        ] {
+            h.state.update(h.vcx, |s, cx| s.set_window_mode(mode, cx));
+            h.settle();
+            let toggle = h.vcx.debug_bounds("titlebar-toggle-sidebar").unwrap();
+            assert!(
+                f32::from(toggle.left()) <= 10.0,
+                "Toggle sidebar must stay pinned at x = 8px in {mode:?}: {toggle:?}"
+            );
+        }
+
+        // Focus mode-toggle-surface via Tab from the beginning of the TitleBar and navigate with arrows.
+        h.state.update(h.vcx, |s, cx| {
+            s.set_window_mode(WorkbenchWindowMode::Surface, cx)
+        });
+        h.settle();
+        h.vcx.update(|window, cx| {
+            // Focus Toggle sidebar then tab into mode-toggle-surface.
+            window.focus_next(cx);
+            window.focus_next(cx);
+        });
+        h.settle();
+        h.vcx.simulate_keystrokes("right");
+        h.settle();
+        assert_eq!(h.read(|s| s.window_mode), WorkbenchWindowMode::Agent);
+        h.vcx.simulate_keystrokes("right");
+        h.settle();
+        assert_eq!(h.read(|s| s.window_mode), WorkbenchWindowMode::Editor);
+        h.vcx.simulate_keystrokes("left");
+        h.settle();
+        assert_eq!(h.read(|s| s.window_mode), WorkbenchWindowMode::Agent);
+        h.vcx.simulate_keystrokes("home");
+        h.settle();
+        assert_eq!(h.read(|s| s.window_mode), WorkbenchWindowMode::Surface);
+        h.vcx.simulate_keystrokes("end");
+        h.settle();
+        assert_eq!(h.read(|s| s.window_mode), WorkbenchWindowMode::Editor);
     });
 }

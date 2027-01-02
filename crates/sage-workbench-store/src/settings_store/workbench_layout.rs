@@ -22,6 +22,7 @@ const ROW: SingleRow = SingleRow {
         "agent_pane_width",
         "agent_overview_percent",
         "editor_panel_height",
+        "surface_sidebar_width",
     ],
 };
 
@@ -55,6 +56,7 @@ pub(super) fn migrate(connection: &Connection, two_level_backed_up: bool) -> App
         ("agent_pane_width", 280, 1200),
         ("agent_overview_percent", 20, 80),
         ("editor_panel_height", 77, 3000),
+        ("surface_sidebar_width", 180, 360),
     ] {
         let definition =
             format!("INTEGER CHECK ({column} IS NULL OR {column} BETWEEN {min} AND {max})");
@@ -85,6 +87,7 @@ impl SettingsStore {
             Ok(WorkbenchLayout {
                 editor_tool_rail_width: row.get(0)?,
                 window_mode,
+                surface_sidebar_width: row.get(8)?,
                 agent_sidebar_width: row.get(2)?,
                 agent_pane_open,
                 agent_pane_maximized: agent_pane_open && row.get(4)?,
@@ -108,6 +111,7 @@ impl SettingsStore {
                 layout.agent_pane_width,
                 layout.agent_overview_percent,
                 layout.editor_panel_height,
+                layout.surface_sidebar_width,
             ],
         )?;
         Ok(layout)

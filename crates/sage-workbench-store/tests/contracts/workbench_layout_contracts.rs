@@ -41,6 +41,7 @@ fn two_level_profile_upgrades_behind_a_backup_and_still_opens_in_the_old_app() {
     let saved = WorkbenchLayout {
         editor_tool_rail_width: 300.0,
         window_mode: WorkbenchWindowMode::Editor,
+        surface_sidebar_width: None,
         agent_sidebar_width: Some(320.0),
         agent_pane_open: true,
         agent_pane_maximized: true,
@@ -50,6 +51,7 @@ fn two_level_profile_upgrades_behind_a_backup_and_still_opens_in_the_old_app() {
     };
     let surface = WorkbenchLayout {
         window_mode: WorkbenchWindowMode::Surface,
+        surface_sidebar_width: Some(290.0),
         agent_pane_width: Some(640.0),
         agent_overview_percent: Some(35.0),
         editor_panel_height: Some(410.0),
@@ -83,6 +85,7 @@ fn two_level_profile_upgrades_behind_a_backup_and_still_opens_in_the_old_app() {
     assert_eq!(
         upgraded_again.workbench_layout().unwrap(),
         Some(WorkbenchLayout {
+            surface_sidebar_width: surface.surface_sidebar_width,
             agent_pane_width: surface.agent_pane_width,
             agent_overview_percent: surface.agent_overview_percent,
             editor_panel_height: surface.editor_panel_height,

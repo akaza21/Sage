@@ -5,7 +5,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, StyledExt as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::ui::search_box;
@@ -206,6 +206,33 @@ pub(super) fn render_settings_nav_rail(
         );
     }
 
+    let back_label = crate::shell::with_keys("Back", &crate::shell::DismissOverlay, cx);
+    let back_button = h_flex()
+        .id("settings-nav-back")
+        .debug_selector(|| "settings-nav-back".to_owned())
+        .h(px(28.0))
+        .px(px(8.0))
+        .gap(px(6.0))
+        .rounded(px(7.0))
+        .cursor_pointer()
+        .button_stop(back_label.clone(), &palette)
+        .tooltip(move |window, cx| {
+            gpui_component::tooltip::Tooltip::new(back_label.clone()).build(window, cx)
+        })
+        .text_color(palette.text_secondary)
+        .hover(move |s| s.bg(palette.row_hover).text_color(palette.text_primary))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.state.update(cx, |s, cx| {
+                s.return_from_settings(cx);
+            });
+        }))
+        .child(
+            Icon::new(IconName::ArrowLeft)
+                .size(px(14.0))
+                .flex_shrink_0(),
+        )
+        .child(div().text_size(ui_px(13.0)).font_medium().child("Back"));
+
     v_flex()
         .w(px(220.0))
         .h_full()
@@ -216,6 +243,7 @@ pub(super) fn render_settings_nav_rail(
         .px(px(12.0))
         .py(px(14.0))
         .gap(px(10.0))
+        .child(back_button)
         .child(search_box(search_input, palette).debug_selector(|| "settings-search".to_owned()))
         .child(
             v_flex()

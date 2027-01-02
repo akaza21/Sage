@@ -15,8 +15,7 @@ use std::collections::HashMap;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, ScrollHandle, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, WeakEntity, Window, div, linear_color_stop, linear_gradient,
-    prelude::FluentBuilder as _, px,
+    Styled as _, Subscription, Task, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -60,6 +59,9 @@ pub(super) struct NowPage {
     is_composing: bool,
     host_popover_open: bool,
     only_this_computer: bool,
+    pub(super) last_arrival_seq: u64,
+    pub(super) arrival_highlight: bool,
+    pub(super) arrival_highlight_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -86,6 +88,7 @@ impl NowPage {
                 cx,
             )
         });
+        let initial_arrival_seq = state.read(cx).new_thread_arrival_seq();
         let mut subscriptions = vec![
             cx.observe_in(&state, window, |page, _, window, cx| page.sync(window, cx)),
             cx.on_focus_lost(window, |_, window, cx| {
@@ -116,6 +119,9 @@ impl NowPage {
             is_composing: false,
             host_popover_open: false,
             only_this_computer: false,
+            last_arrival_seq: initial_arrival_seq,
+            arrival_highlight: false,
+            arrival_highlight_task: None,
             _subscriptions: subscriptions,
         };
         let composing = page.hide_numbers_while_composing(window, cx);
@@ -126,23 +132,40 @@ impl NowPage {
     }
 
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let sig = NowSig::capture(self.state.read(cx));
+        let (sig, arrival_seq) = {
+            let snap = self.state.read(cx);
+            (NowSig::capture(snap), snap.new_thread_arrival_seq())
+        };
+        let arrived = arrival_seq != self.last_arrival_seq;
+        if arrived {
+            self.last_arrival_seq = arrival_seq;
+        }
         if sig == self.sig {
+            if arrived && sig.as_ref().is_some_and(|s| !s.covered) {
+                self.trigger_arrival_highlight(window, cx);
+                cx.defer_in(window, |page, window, cx| {
+                    let _ = page.state.update(cx, |s, _| s.take_new_thread_focus());
+                    page.focus_composer(window, cx);
+                });
+            }
             return;
         }
         let before = std::mem::replace(&mut self.sig, sig);
         let Some(sig) = &self.sig else {
             self.picked = None;
+            self.arrival_highlight = false;
+            self.arrival_highlight_task = None;
             self.take_selected(cx);
             if let Some(card) = self.front_card().cloned() {
                 card.update(cx, |card, _| card.hovered = false);
             }
             return;
         };
-        if sig.covered {
+        let covered = sig.covered;
+        if covered {
             self.take_selected(cx);
         }
-        let uncovered = before.as_ref().is_none_or(|before| before.covered) && !sig.covered;
+        let uncovered = before.as_ref().is_none_or(|before| before.covered) && !covered;
         let look_changed = before.as_ref().is_none_or(|before| before.look != sig.look);
         let rail_changed = before.is_none_or(|before| before.rail_revision != sig.rail_revision);
         let shown = self.shown(cx);
@@ -166,9 +189,12 @@ impl NowPage {
         if look_changed {
             cx.notify();
         }
-        if uncovered {
-            cx.defer_in(window, |page, window, cx| {
-                if page.state.update(cx, |s, _| s.take_new_thread_focus()) {
+        if arrived && !covered {
+            self.trigger_arrival_highlight(window, cx);
+        }
+        if uncovered || (arrived && !covered) {
+            cx.defer_in(window, move |page, window, cx| {
+                if page.state.update(cx, |s, _| s.take_new_thread_focus()) || arrived {
                     page.focus_composer(window, cx);
                 } else {
                     page.take_idle_focus(window, cx);
@@ -294,38 +320,6 @@ impl NowPage {
             })),
         ))
     }
-
-    fn render_dock(&self, palette: &SagePalette) -> impl IntoElement + use<> {
-        v_flex()
-            .relative()
-            .flex_shrink_0()
-            .w_full()
-            .child(
-                div()
-                    .absolute()
-                    .top(px(-28.0))
-                    .left_0()
-                    .right_0()
-                    .h(px(28.0))
-                    .bg(linear_gradient(
-                        180.0,
-                        linear_color_stop(palette.card.opacity(0.0), 0.0),
-                        linear_color_stop(palette.card, 1.0),
-                    )),
-            )
-            .child(
-                v_flex()
-                    .w_full()
-                    .max_w(px(744.0))
-                    .mx_auto()
-                    .child(
-                        words(12.5, palette.text_secondary, "New thread")
-                            .px(px(24.0))
-                            .font_medium(),
-                    )
-                    .child(self.composer.clone()),
-            )
-    }
 }
 
 fn page_title(title: &'static str, palette: &SagePalette) -> gpui::Div {
@@ -338,7 +332,7 @@ fn page_title(title: &'static str, palette: &SagePalette) -> gpui::Div {
 impl Render for NowPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let snap = self.state.read(cx);
-        let (palette, show_labels) = (snap.palette(), snap.surface_prefs.show_labels);
+        let (palette, rail) = (snap.palette(), snap.surface_rail_width());
         let page = v_flex()
             .debug_selector(|| "surface-page-now".to_owned())
             .relative()
@@ -360,7 +354,6 @@ impl Render for NowPage {
                 .children(host_pop);
         }
         let width = f32::from(window.viewport_size().width);
-        let rail = if show_labels { 228.0 } else { 56.0 };
         let stacked = width - rail < STACK_BELOW_PX;
         let narrow = self.model.only_running().is_some();
         page.child(
@@ -377,7 +370,7 @@ impl Render for NowPage {
                         .mx_auto()
                         .px(px(28.0))
                         .pt(px(36.0))
-                        .pb(px(36.0))
+                        .pb(px(64.0))
                         .child(self.render_title(&palette, cx))
                         .children(
                             self.render_error(palette)
@@ -390,7 +383,7 @@ impl Render for NowPage {
                         }),
                 ),
         )
-        .child(self.render_dock(&palette))
+        .child(self.render_dock(&palette, cx))
         .children(host_pop)
     }
 }

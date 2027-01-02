@@ -132,7 +132,8 @@ impl AgentView {
                     cx.notify();
                 }
             }
-            SplitterKind::EditorToolRail
+            SplitterKind::SurfaceSidebar
+            | SplitterKind::EditorToolRail
             | SplitterKind::EditorPanel
             | SplitterKind::EditorSides => {}
         }

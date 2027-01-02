@@ -1762,10 +1762,17 @@ fn titlebar_places_mode_pill_left_settings_right_and_search_remembers_five_queri
     bench.vcx.simulate_resize(size(px(900.0), px(800.0)));
     bench.click("titlebar-toggle-sidebar");
     let notch_900 = bench.vcx.debug_bounds("notch").unwrap();
-    let new_chat = bench.vcx.debug_bounds("titlebar-new-chat").unwrap();
+    let fwd_900 = bench.vcx.debug_bounds("titlebar-nav-forward").unwrap();
+    let new_thread_900 = bench.vcx.debug_bounds("titlebar-new-thread").unwrap();
+    assert!(!bench.shows("titlebar-chat-search"));
+    assert!(!bench.shows("titlebar-new-chat"));
     assert!(
-        new_chat.right() <= notch_900.left(),
-        "Collapsed Agent controls must clear notch at 900px: {new_chat:?} vs {notch_900:?}"
+        fwd_900.right() <= notch_900.left(),
+        "Pinned Agent controls must clear notch at 900px: {fwd_900:?} vs {notch_900:?}"
+    );
+    assert!(
+        notch_900.right() <= new_thread_900.left(),
+        "Top-right New thread must clear notch at 900px: {notch_900:?} vs {new_thread_900:?}"
     );
 
     let long_query = "x".repeat(150);

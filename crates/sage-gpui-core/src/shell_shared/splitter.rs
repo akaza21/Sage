@@ -18,6 +18,7 @@ pub const SPLITTER_WIDTH_PX: f32 = 8.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SplitterKind {
+    SurfaceSidebar,
     AgentSidebar,
     AgentOverview,
     AgentRightPane,
@@ -68,6 +69,7 @@ fn faded_half(
 fn seam(id: &'static str, kind: SplitterKind) -> Stateful<Div> {
     h_flex()
         .id(id)
+        .debug_selector(move || id.to_owned())
         .group(id)
         .flex_shrink_0()
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
