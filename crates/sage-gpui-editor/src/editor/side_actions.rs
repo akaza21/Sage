@@ -100,11 +100,11 @@ impl EditorView {
                 is_preview,
                 SegmentSize::Compact,
                 palette,
-                cx.listener(move |this, click: &ClickEvent, _, cx| {
+                cx.listener(move |this, click: &ClickEvent, window, cx| {
                     if click.modifiers().alt {
-                        this.open_markdown_preview_beside(side_at, preview_tab.clone(), cx);
+                        this.open_markdown_preview_beside(side_at, preview_tab.clone(), window, cx);
                     } else {
-                        this.set_markdown_preview(side_at, preview_tab.clone(), true, cx);
+                        this.set_markdown_preview(side_at, preview_tab.clone(), true, window, cx);
                     }
                 }),
             )
@@ -118,8 +118,8 @@ impl EditorView {
                 !is_preview,
                 SegmentSize::Compact,
                 palette,
-                cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.set_markdown_preview(side_at, code_tab.clone(), false, cx);
+                cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.set_markdown_preview(side_at, code_tab.clone(), false, window, cx);
                 }),
             )
             .labeled(format!("Edit Markdown source ({mod_key}+Shift+V)"));
@@ -323,20 +323,26 @@ impl EditorView {
                     "Preview Markdown"
                 };
                 vec![
-                    ContextMenuItem::new("side-menu-md-toggle", toggle_label, move |_, cx| {
+                    ContextMenuItem::new("side-menu-md-toggle", toggle_label, move |window, cx| {
                         let _ = view_toggle.update(cx, |this, cx| {
-                            this.toggle_markdown_preview(active_side, id_toggle.clone(), cx);
+                            this.toggle_markdown_preview(
+                                active_side,
+                                id_toggle.clone(),
+                                window,
+                                cx,
+                            );
                         });
                     })
                     .keys(format!("{mod_key}+Shift+V")),
                     ContextMenuItem::new(
                         "side-menu-md-beside",
                         "Open Preview to the Side",
-                        move |_, cx| {
+                        move |window, cx| {
                             let _ = view_beside.update(cx, |this, cx| {
                                 this.open_markdown_preview_beside(
                                     active_side,
                                     id_beside.clone(),
+                                    window,
                                     cx,
                                 );
                             });

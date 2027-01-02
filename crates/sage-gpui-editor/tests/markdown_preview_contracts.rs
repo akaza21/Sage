@@ -216,3 +216,105 @@ fn source_control_attribution_distinguishes_human_agent_and_mixed_edits() {
 
     assert_eq!(BACK_TO_AGENT_LABEL, "Back to Agent");
 }
+
+mod project_with_chat;
+
+use gpui::{AppContext as _, TestAppContext, VisualTestContext, px, size};
+use sage_domain::chat::WorkbenchWindowMode;
+use sage_gpui_core::state::{EditorTabKind, WorkbenchState};
+use sage_gpui_core::terminal::TerminalDock;
+use sage_gpui_editor::editor::EditorView;
+
+fn draw(vcx: &mut VisualTestContext) {
+    for _ in 0..4 {
+        vcx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+        vcx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn markdown_preview_toggle_keeps_focus_and_side_by_side_shares_unsaved_edits(
+    cx: &mut TestAppContext,
+) {
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let at = project_with_chat::ProjectWithChat::new();
+    std::fs::write(at.folder.join("repo/README.md"), "# Initial Title\n").unwrap();
+    let res = ResourceRef {
+        root_id: at.project.roots[0].id.clone(),
+        relative_path: "README.md".into(),
+    };
+
+    let state = cx.new(|_| WorkbenchState::new(at.runtime.clone()));
+    state.update(cx, |s, cx| {
+        s.select_chat_in_project(&at.project.id, at.chat.clone(), cx);
+        s.set_window_mode(WorkbenchWindowMode::Editor, cx);
+        s.open_file_tab(res.clone(), cx);
+        assert_eq!(s.editor_tabs.len(), 1);
+    });
+    let st = state.clone();
+    let (_, vcx) = cx.add_window_view(|window, cx| {
+        let dock = cx.new(|cx| TerminalDock::new(st.clone(), window, cx));
+        EditorView::new(st, dock, window, cx)
+    });
+    vcx.simulate_resize(size(px(1280.0), px(720.0)));
+    draw(vcx);
+
+    // .md file renders labelled Preview | Code switch and starts in Code view.
+    assert!(vcx.debug_bounds("editor-md-mode-switch").is_some());
+    assert!(vcx.debug_bounds("code-tab-editor-body").is_some());
+    assert!(vcx.debug_bounds("editor-markdown-preview").is_none());
+
+    // Click Preview -> mounts editor-markdown-preview and keeps focus inside sides so shortcut toggles back.
+    let preview_btn = vcx.debug_bounds("editor-md-mode-preview").unwrap().center();
+    vcx.simulate_click(preview_btn, Modifiers::default());
+    draw(vcx);
+    assert!(vcx.debug_bounds("editor-markdown-preview").is_some());
+    assert!(vcx.debug_bounds("code-tab-editor-body").is_none());
+
+    let toggle_key = if cfg!(target_os = "macos") {
+        "cmd-shift-v"
+    } else {
+        "ctrl-shift-v"
+    };
+    vcx.simulate_keystrokes(toggle_key);
+    draw(vcx);
+    assert!(vcx.debug_bounds("code-tab-editor-body").is_some());
+    assert!(vcx.debug_bounds("editor-markdown-preview").is_none());
+
+    // Make an unsaved edit in Code, then Alt+Click Preview to open live preview side-by-side.
+    vcx.simulate_input("\n## Live Unsaved Heading");
+    draw(vcx);
+    state.read_with(vcx, |s, _| {
+        assert!(matches!(
+            &s.editor_tabs[0].kind,
+            EditorTabKind::File { dirty: true, .. }
+        ));
+    });
+
+    let preview_btn = vcx.debug_bounds("editor-md-mode-preview").unwrap().center();
+    vcx.simulate_click(
+        preview_btn,
+        Modifiers {
+            alt: true,
+            ..Modifiers::default()
+        },
+    );
+    draw(vcx);
+
+    // Both Code and live Preview render simultaneously sharing the same unsaved CodeDocument.
+    assert!(vcx.debug_bounds("editor-side-left").is_some());
+    assert!(vcx.debug_bounds("editor-side-right").is_some());
+    assert!(vcx.debug_bounds("code-tab-editor-body").is_some());
+    assert!(vcx.debug_bounds("editor-markdown-preview").is_some());
+    state.read_with(vcx, |s, _| {
+        assert!(s.has_two_editor_sides());
+        assert!(
+            s.every_editor_tab()
+                .all(|t| matches!(&t.kind, EditorTabKind::File { dirty: true, .. }))
+        );
+    });
+}

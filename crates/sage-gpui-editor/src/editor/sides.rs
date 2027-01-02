@@ -130,6 +130,7 @@ impl EditorView {
         at: EditorSideAt,
         tab_id: String,
         preview: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let key = (at, tab_id);
@@ -147,6 +148,9 @@ impl EditorView {
                 cx.notify();
             });
         }
+        if preview {
+            window.focus(&self.side_focus[at as usize], cx);
+        }
         if changed {
             cx.notify();
         }
@@ -156,16 +160,18 @@ impl EditorView {
         &mut self,
         at: EditorSideAt,
         tab_id: String,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let next = !self.markdown_previews.contains(&(at, tab_id.clone()));
-        self.set_markdown_preview(at, tab_id, next, cx);
+        self.set_markdown_preview(at, tab_id, next, window, cx);
     }
 
     pub(super) fn open_markdown_preview_beside(
         &mut self,
         from: EditorSideAt,
         tab_id: String,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let target = from.other();
@@ -191,10 +197,16 @@ impl EditorView {
                 cx.notify();
             });
         }
+        window.focus(&self.side_focus[target as usize], cx);
         cx.notify();
     }
 
-    fn handle_markdown_shortcut(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn handle_markdown_shortcut(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(shortcut) = match_markdown_shortcut(&event.keystroke) else {
             return;
         };
@@ -219,9 +231,9 @@ impl EditorView {
         };
         cx.stop_propagation();
         match shortcut {
-            MarkdownShortcut::TogglePreview => self.toggle_markdown_preview(at, tab_id, cx),
+            MarkdownShortcut::TogglePreview => self.toggle_markdown_preview(at, tab_id, window, cx),
             MarkdownShortcut::OpenPreviewBeside => {
-                self.open_markdown_preview_beside(at, tab_id, cx)
+                self.open_markdown_preview_beside(at, tab_id, window, cx)
             }
         }
     }
@@ -241,8 +253,12 @@ impl EditorView {
         let code = tab.as_ref().and_then(|tab| self.code_tabs.get(tab));
         let diff = tab.as_ref().and_then(|tab| self.diff_tabs.get(tab));
         if let Some((view, _)) = code {
-            let view = view.clone();
-            cx.defer(move |cx| view.update(cx, |view, cx| view.focus_editor(cx)));
+            if view.read(cx).md_preview.active {
+                window.focus(&self.side_focus[at as usize], cx);
+            } else {
+                let view = view.clone();
+                cx.defer(move |cx| view.update(cx, |view, cx| view.focus_editor(cx)));
+            }
         } else if let Some(view) = diff {
             let focus = view.read(cx).focus.clone();
             if !focus.contains_focused(window, cx) {
@@ -321,8 +337,8 @@ impl EditorView {
         let sides = h_flex()
             .size_full()
             .relative()
-            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                this.handle_markdown_shortcut(event, cx);
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                this.handle_markdown_shortcut(event, window, cx);
             }))
             .on_drag_move(cx.listener(Self::drag_side_width))
             .on_drag_move(cx.listener(Self::drag_tab_out_of_sides))
