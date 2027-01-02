@@ -119,15 +119,17 @@ impl SafeResourceLocation {
         reason: UnavailableResourceReason,
         display_resource: SafeResourceRef,
     ) -> Self {
-        if reason != UnavailableResourceReason::Missing
-            || display_resource.relative_path.as_str().len() > 512
+        if reason != UnavailableResourceReason::Missing {
+            return Self::unavailable(reason);
+        }
+        if display_resource.relative_path.as_str().len() > 512
             || display_resource
                 .relative_path
                 .as_str()
                 .chars()
                 .any(char::is_control)
         {
-            return Self::unavailable(reason);
+            return Self::unavailable(UnavailableResourceReason::Unsupported);
         }
         let Self::Unavailable { label, .. } = Self::unavailable(reason) else {
             unreachable!()
