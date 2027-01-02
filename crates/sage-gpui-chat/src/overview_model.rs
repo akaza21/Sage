@@ -63,12 +63,14 @@ pub(super) struct OverviewModel {
     pub command_count: usize,
     pub total_add: u64,
     pub total_del: u64,
+    pub has_project: bool,
 }
 
 impl OverviewModel {
     pub(super) fn collect(snap: &WorkbenchState) -> Self {
         let mut model = Self {
             git: overview_git_model_for(snap),
+            has_project: snap.active_project.is_some() && !snap.is_active_project_private(),
             ..Self::default()
         };
         let Some(chat) = (snap.active_chat_id.as_deref()).and_then(|id| snap.chat_pages.get(id))

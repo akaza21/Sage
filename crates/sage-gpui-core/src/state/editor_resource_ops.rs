@@ -14,7 +14,7 @@ use super::{ChatTurnFilter, Comparison, EditorTab, EditorTabKind, RightPaneLens,
 
 impl EditorTabKind {
     pub const fn exists_once(&self) -> bool {
-        matches!(self, Self::Settings | Self::Welcome | Self::Review { .. })
+        matches!(self, Self::Welcome | Self::Review { .. })
     }
 
     const fn is_committed(&self) -> bool {
@@ -32,7 +32,7 @@ impl EditorTabKind {
             .is_some_and(|(_, resource)| resource.is_untitled())
     }
 
-    /// `(project_id, resource)` of a File, Diff or Review tab; `None` for Settings and Welcome.
+    /// `(project_id, resource)` of a File, Diff or Review tab; `None` for Welcome.
     pub fn project_resource(&self) -> Option<(&str, &ResourceRef)> {
         match self {
             Self::File {
@@ -49,7 +49,7 @@ impl EditorTabKind {
                 project_id,
                 resource,
             } => Some((project_id, resource)),
-            Self::Settings | Self::Welcome => None,
+            Self::Welcome => None,
         }
     }
 }

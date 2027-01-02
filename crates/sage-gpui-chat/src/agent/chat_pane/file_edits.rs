@@ -53,9 +53,9 @@ pub(super) fn render_file_edits_card(ctx: &TurnRenderCtx<'_>) -> Option<AnyEleme
         .text_size(ui_px(12.0))
         .font_weight(FontWeight::MEDIUM)
         .text_color(palette.text_primary)
-        .on_click(move |_, _, cx| {
+        .on_click(move |_, window, cx| {
             cx.stop_propagation();
-            review.open(&state, cx);
+            review.open(&state, window, cx);
         })
         .child("Review");
     let icon = Icon::new(AssetIcon::FileDiff).size(px(14.0));
@@ -174,11 +174,18 @@ impl RenderOnce for FileEditRow {
         );
         row.cursor_pointer()
             .hover(move |row| row.bg(palette.row_hover))
-            .on_click(move |_, _, cx| {
+            .on_click(move |_, window, cx| {
                 let (chat, turn) = (self.chat_id.clone(), Some(self.turn_id.clone()));
                 let file = file.clone();
+                let width = f32::from(window.viewport_size().width);
                 self.state.update(cx, |s, cx| {
-                    s.open_diff_in_right_pane_for_chat(chat, turn, file, cx);
+                    s.enter_editor_review_for_file_in_chat_with_width(
+                        chat,
+                        turn,
+                        file,
+                        Some(width),
+                        cx,
+                    );
                 });
             })
             .child(button)

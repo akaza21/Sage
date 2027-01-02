@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use gpui::{AnyElement, Context, MouseMoveEvent, Window, div, prelude::*, px, relative};
+use gpui::{AnyElement, App, Context, MouseMoveEvent, Window, div, prelude::*, px, relative};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Editor;
 use gpui_component::{Disableable as _, Sizable as _, h_flex};
@@ -16,9 +16,24 @@ use super::code_document::{CodeDocument, SaveReason};
 use super::code_options::{CodeOptions, MAX_SAFE_SINGLE_LINE_BYTES};
 use super::code_tab::CodeTabView;
 use super::found_indent::FoundIndent;
+use super::markdown_preview::render_markdown_if_active;
 use super::marks_lane::{LANE_WIDTH_PX, marks_lane};
 use super::own_numbers::{hidden_numbers, own_numbers};
 use super::symbols::lsp_bridge::answer_without_code_actions;
+
+pub(super) fn gutter_selector(view: &CodeTabView, cx: &App) -> &'static str {
+    let dirty = view
+        .document
+        .read(cx)
+        .last_diff
+        .as_ref()
+        .is_some_and(|d| !d.hunks.is_empty());
+    if dirty {
+        "code-tab-gutter-dirty"
+    } else {
+        "code-tab-gutter-clean"
+    }
+}
 
 pub(super) fn render_code_body(
     view: &CodeTabView,
@@ -51,6 +66,8 @@ pub(super) fn render_code_body(
             .size_full()
             .bg(palette.card)
             .into_any_element()
+    } else if let Some(preview) = render_markdown_if_active(view, palette, cx) {
+        preview
     } else {
         let options = &view.options;
         let name = file_basename(&document.resource.relative_path).to_owned();

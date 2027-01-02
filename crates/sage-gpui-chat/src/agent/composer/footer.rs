@@ -23,6 +23,7 @@ use sage_gpui_core::ui::{
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FooterLayoutSpec {
     pub show_work_in_prefix: bool,
+    pub show_chip_labels: bool,
     pub row_px: f32,
     pub row_gap: f32,
     pub pill_px: f32,
@@ -34,12 +35,22 @@ pub struct FooterLayoutSpec {
     pub access_max_w: f32,
 }
 
+const COMPACT_CHIP_LABELS_MIN_WIDTH_PX: f32 = 340.0;
+
 /// Computes composer footer spacing; hides the redundant `"Work in"` prefix and tightens pill
-/// geometry whenever 2 chats are split side-by-side or the pane is narrow.
+/// geometry whenever 2 chats are split side-by-side or the pane is narrow, while keeping chip
+/// labels visible as long as horizontal space remains.
 pub const fn resolve_footer_layout(narrow: bool, split_active: bool) -> FooterLayoutSpec {
+    resolve_footer_layout_for_width(if narrow { 520.0 } else { 760.0 }, split_active)
+}
+
+pub const fn resolve_footer_layout_for_width(pane_w: f32, split_active: bool) -> FooterLayoutSpec {
+    let narrow = pane_w < 700.0;
+    let show_chip_labels = pane_w >= COMPACT_CHIP_LABELS_MIN_WIDTH_PX;
     if narrow || split_active {
         FooterLayoutSpec {
             show_work_in_prefix: false,
+            show_chip_labels,
             row_px: 2.0,
             row_gap: 4.0,
             pill_px: 6.0,
@@ -53,6 +64,7 @@ pub const fn resolve_footer_layout(narrow: bool, split_active: bool) -> FooterLa
     } else {
         FooterLayoutSpec {
             show_work_in_prefix: true,
+            show_chip_labels: true,
             row_px: 4.0,
             row_gap: 5.0,
             pill_px: 8.0,
@@ -68,7 +80,7 @@ pub const fn resolve_footer_layout(narrow: bool, split_active: bool) -> FooterLa
 
 pub(super) struct FooterProps<'a> {
     pub view: &'a ComposerView,
-    pub narrow: bool,
+    pub pane_w: f32,
     pub split_active: bool,
     pub project: Option<&'a SlotProject>,
     pub branch_name: Option<&'a str>,
@@ -85,8 +97,9 @@ pub(super) fn render_composer_footer(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let (slot_tag, open) = (props.view.slot.tag(), props.view.active_popover);
-    let layout = resolve_footer_layout(props.narrow, props.split_active);
-    let shows_names = layout.show_work_in_prefix;
+    let layout = resolve_footer_layout_for_width(props.pane_w, props.split_active);
+    let shows_prefix = layout.show_work_in_prefix;
+    let shows_names = layout.show_chip_labels;
     let hover = palette.row_hover;
     let shell = |name: &str, menu: ComposerPopover| {
         h_flex()
@@ -213,7 +226,7 @@ pub(super) fn render_composer_footer(
         .px(px(layout.row_px))
         .gap(px(layout.row_gap))
         .items_center()
-        .when(shows_names, |row| {
+        .when(shows_prefix, |row| {
             row.child(
                 words(11.5, palette.text_dim, "Work in")
                     .mr(px(1.0))

@@ -38,7 +38,6 @@ pub(crate) mod message_marks;
 mod pane_ops;
 mod pending_turn;
 mod picture_links;
-mod pinned_request;
 pub(crate) mod plan_card;
 mod proposed_plan;
 mod question_card;

@@ -5,11 +5,10 @@ use std::rc::Rc;
 use gpui::{App, AppContext as _, Context, Entity, IntoElement as _, Window};
 use sage_domain::chat::WorkbenchWindowMode;
 
-use crate::settings::EditorOptions;
 use sage_gpui_chat::agent::ChatPane;
 use sage_gpui_core::state::WorkbenchState;
 use sage_gpui_core::titlebar_slot::{TitlebarSlots, notch_room};
-use sage_gpui_editor::editor::{EditorChatSlot, EditorOptionsSlot, EditorViewSlots};
+use sage_gpui_editor::editor::{EditorChatSlot, EditorViewSlots};
 
 use super::shell_sig::ShellRenderSig;
 use super::workbench_actions::FocusTransition;
@@ -23,16 +22,16 @@ pub(super) fn editor_view_slots(editor_chat: &Entity<ChatPane>) -> EditorViewSlo
             render: Rc::new(move |window, cx| ChatPane::render_cached(&chat_render, window, cx)),
             has_keyboard: Rc::new(move |window, cx| chat_kb.read(cx).has_keyboard(window, cx)),
         }),
-        make_options: Rc::new(|state, window, cx| {
-            let options = cx.new(|cx| EditorOptions::in_tab(state, window, cx));
-            let focus = options.clone();
-            EditorOptionsSlot {
-                view: options.into(),
-                focus_search: Rc::new(move |window, cx| {
-                    focus.update(cx, |settings, cx| settings.focus_search(window, cx));
-                }),
-            }
-        }),
+        render_diagram: Some(Rc::new(|spec, state, palette| {
+            sage_gpui_diagrams::mermaid::render_diagram_canvas(
+                spec.id,
+                &spec.source,
+                spec.is_svg,
+                &spec.title,
+                state,
+                palette,
+            )
+        })),
     }
 }
 

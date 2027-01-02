@@ -20,7 +20,7 @@ use super::queued::render_full_access_confirm;
 use super::target::SlotProject;
 use crate::agent::brand_color;
 use sage_gpui_core::popover::{popover_menu_row_shell, popover_surface};
-use sage_gpui_core::state::{ComposerContextChip, RightPaneLens, SettingsSection, WorkbenchState};
+use sage_gpui_core::state::{ComposerContextChip, SettingsSection, WorkbenchState};
 use sage_gpui_core::theme::{SagePalette, harness_mark_tinted, ui_px};
 use sage_gpui_core::ui::{
     KeyboardStop as _, menu_separator, picks, switch_track, tinted_icon, words,
@@ -178,12 +178,13 @@ pub(super) fn render_plus_popover(
                 "chg",
                 AssetIcon::FileDiff.into(),
                 "Workspace changes",
-                "Open Changes",
+                "Open in Editor",
             )
             .child(leads_on())
             .on_click(picks(composer, |c, window, cx| {
+                let width = f32::from(window.viewport_size().width);
                 c.state.update(cx, |s, cx| {
-                    s.open_right_pane_lens(RightPaneLens::Changes, cx);
+                    s.open_changes_in_editor_from_chat(Some(width), cx);
                 });
                 c.close_popover(window, cx);
             })),

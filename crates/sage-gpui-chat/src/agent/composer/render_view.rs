@@ -204,7 +204,7 @@ impl Render for ComposerView {
         let footer = render_composer_footer(
             &FooterProps {
                 view: self,
-                narrow,
+                pane_w,
                 split_active,
                 project: project.as_ref(),
                 branch_name: branch_name.as_deref(),

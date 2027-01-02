@@ -70,13 +70,17 @@ pub(super) fn render_tab_strip(
 ) -> impl IntoElement + use<> {
     let s = pane.state.read(cx);
     let active = s.right_pane_lens;
-    let follow = s.right_pane_follow_latest;
     let expanded = s.right_pane_expanded;
     let new_btn = strip_icon_btn("rp-tab-new", IconName::Plus, "New tab")
         .when(active == RightPaneLens::NewTab, |d| d.bg(p.row_selected))
         .on_click(cx.listener(|pane, _, window, cx| {
             let lens = pane.state.update(cx, |state, cx| {
-                let last = state.right_pane_tabs.last().copied();
+                let last = state
+                    .right_pane_tabs
+                    .iter()
+                    .rev()
+                    .copied()
+                    .find(|tab| super::is_supported_right_pane_lens(*tab));
                 let is_new = state.right_pane_lens == RightPaneLens::NewTab;
                 state.right_pane_lens = last.filter(|_| is_new).unwrap_or(RightPaneLens::NewTab);
                 cx.notify();
@@ -92,7 +96,18 @@ pub(super) fn render_tab_strip(
     // `+`, expand, and close stay pinned outside the scroll container.
     let strip_scroll = pane.tab_strip_scroll.clone();
     let terminals = pane.terminal_dock.read(cx).visible_tab_headers();
-    let tabs = shown_tabs(&s.right_pane_tabs, active);
+    let supported_tabs: Vec<RightPaneLens> = s
+        .right_pane_tabs
+        .iter()
+        .copied()
+        .filter(|lens| super::is_supported_right_pane_lens(*lens))
+        .collect();
+    let active = if super::is_supported_right_pane_lens(active) {
+        active
+    } else {
+        RightPaneLens::NewTab
+    };
+    let tabs = shown_tabs(&supported_tabs, active);
     let is_alone = tabs.len() == 1;
     let tabs = tabs.into_iter().flat_map(|lens| {
         if lens != RightPaneLens::Terminal || terminals.is_empty() {
@@ -139,20 +154,6 @@ pub(super) fn render_tab_strip(
                 }
             }))
     });
-    // S-143: Follow-latest only affects Changes diff auto-selection; hide on other tabs.
-    let follow_btn = (active == RightPaneLens::Changes).then(|| {
-        let tip = if follow {
-            "Following latest change (click to pause)"
-        } else {
-            "Follow latest change"
-        };
-        strip_icon_btn("rp-follow-toggle", IconName::Eye, tip)
-            .when(follow, |button| button.text_color(p.accent))
-            .on_click(picks(&pane.state, |state, _, cx| {
-                state.right_pane_follow_latest = !state.right_pane_follow_latest;
-                cx.notify();
-            }))
-    });
     let (expand_icon, expand_tip) = if expanded {
         (IconName::Minimize, "Restore pane")
     } else {
@@ -180,7 +181,6 @@ pub(super) fn render_tab_strip(
         .child(tabs)
         .child(new_btn)
         .children(mute_hidden)
-        .children(follow_btn)
         .child(expand_btn)
         .child(close_btn)
 }
@@ -253,11 +253,11 @@ fn render_tab_pill(
     let mut browser = None;
     let mut subagent = None;
     let (tag, label, icon) = match lens {
-        RightPaneLens::Changes => plain("Changes", AssetIcon::FileDiff),
-        RightPaneLens::Files => plain("Files", AssetIcon::FolderOpen),
         RightPaneLens::Artifacts => plain("Artifacts", AssetIcon::LayoutDashboard),
         RightPaneLens::Terminal => plain("Terminal", AssetIcon::SquareTerminal),
-        RightPaneLens::NewTab => plain("New tab", AssetIcon::Plus),
+        RightPaneLens::NewTab | RightPaneLens::Changes | RightPaneLens::Files => {
+            plain("New tab", AssetIcon::Plus)
+        }
         RightPaneLens::Browser(id) => {
             browser = state.browser_tab_meta(id);
             let (_, new_tab, globe) = plain("New tab", AssetIcon::Globe);
@@ -320,7 +320,6 @@ fn render_tab_pill(
         .on_click(cx.listener(move |pane, _, _, cx| {
             pane.state
                 .update(cx, |state, cx| state.open_right_pane_lens(lens, cx));
-            pane.open_popover = None;
             pane.browser_hover.hovered_tab = None;
             if lens == RightPaneLens::Artifacts {
                 pane.focus_tracker.unread_artifacts = false;

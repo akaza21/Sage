@@ -26,7 +26,7 @@ use super::artifact_db_ops::AnnotationDbOp;
 use super::artifact_editor::quote_line;
 use super::artifact_model::CommentSide;
 use super::artifacts::ChatArtifact;
-use super::popovers::pill_badge;
+use super::loaders::pill_badge;
 
 fn mark_meta(note: &ArtifactAnnotation) -> String {
     format!("You · Open · v{}", note.version)

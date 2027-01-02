@@ -17,7 +17,7 @@ use super::artifact_drag::{ArtifactDragPayload, new_artifact_drag_ghost};
 use super::artifact_model::{ArtifactOrigin, artifact_kind_icon, workspace_file_has_preview};
 use super::artifact_toolbar::artifact_pane_width;
 use super::artifacts::ChatArtifact;
-use super::popovers::pill_badge;
+use super::loaders::pill_badge;
 use super::tab_strip::scroll_tabs;
 
 const MAX_LISTED: usize = 12;
