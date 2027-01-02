@@ -163,9 +163,9 @@ pub use harness_discovery::{
     enrich_installed_harness_versions_each_with_sources, find_local_executable_in_path,
     harness_update_command, installed_programs, is_local_probe_root, known_harness_id_for_binding,
     known_harness_spec, look_for_installed_harnesses, minimum_harness_version, now_epoch_ms,
-    path_candidates_for_basename, read_binary_identity, revalidate_harness_version,
-    search_path_with, unix_known_install_roots, unix_node_candidate_roots, unix_npm_global_roots,
-    validate_override_file, write_json_atomic,
+    npm_install_command, path_candidates_for_basename, read_binary_identity,
+    revalidate_harness_version, search_path_with, terminal_command, unix_known_install_roots,
+    unix_node_candidate_roots, unix_npm_global_roots, validate_override_file, write_json_atomic,
 };
 pub use host::{ActivationMode, ActiveTurnIntent, ActivityRole, EgressTransport, PumpIntent};
 pub use host_browse::{

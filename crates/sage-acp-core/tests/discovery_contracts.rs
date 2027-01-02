@@ -388,3 +388,71 @@ fn launchers_of_every_package_manager_lead_to_what_they_start() {
     }
     let _ = fs::remove_dir_all(&root);
 }
+
+#[cfg(windows)]
+#[test]
+fn agent_commands_run_in_powershell_while_windows_blocks_scripts() {
+    use sage_acp_core::{KNOWN_HARNESS_SPECS, npm_install_command, terminal_command};
+
+    let root = temp_dir("owner's scripts (x86)");
+    let launcher = "@echo off\r\necho started %*\r\n";
+    for name in [
+        "npm",
+        "codex",
+        "claude",
+        "pi",
+        "gemini",
+        "opencode",
+        "cursor-agent",
+    ] {
+        write_script(&root.join(format!("{name}.ps1")), "'a blocked script ran'");
+        write_script(&root.join(format!("{name}.cmd")), launcher);
+    }
+    let agent = root.join("my agent.cmd");
+    write_script(&agent, launcher);
+    let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+    let search = std::env::join_paths([root.to_path_buf(), system.clone()]).unwrap();
+    let run = |command: &str| {
+        let ran = std::process::Command::new(system.join("WindowsPowerShell/v1.0/powershell.exe"))
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Restricted",
+            ])
+            .args(["-Command", command])
+            .env("PATH", &search)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&ran.stdout).trim().to_owned()
+    };
+
+    let specs = KNOWN_HARNESS_SPECS
+        .iter()
+        .filter(|spec| spec.id != "antigravity");
+    let mut commands: Vec<String> = specs
+        .flat_map(|spec| {
+            let sign_in = spec.sign_in.map(|sign_in| sign_in.command);
+            [sign_in, spec.install_command, spec.update_command]
+        })
+        .flatten()
+        .filter(|command| !command.starts_with("irm "))
+        .map(str::to_owned)
+        .collect();
+    commands.push(npm_install_command("@openai/codex@latest"));
+    commands.sort();
+    commands.dedup();
+    for command in commands {
+        let shown = run(&command);
+        assert!(shown.starts_with("started"), "{command}: {shown}");
+    }
+    let signs_in = terminal_command(
+        &agent.canonicalize().unwrap(),
+        &["--profile".into(), "one two".into()],
+    );
+    assert_eq!(
+        run(&signs_in),
+        "started --profile \"one two\"",
+        "{signs_in}"
+    );
+}

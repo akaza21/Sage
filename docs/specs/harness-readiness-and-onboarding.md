@@ -47,6 +47,8 @@ Replace the coarse `available` / `unavailable` / `not_installed` presentation in
 | **Needs setup** | Binary found on disk but failed admission (version too old, missing Node, broken shim, drift) | Show plain reason + **Fix / Locate binary** |
 | **Not installed** | No binary found on PATH or known local install roots | Show exact **Install** command (copy or run in terminal) + **Locate binary** |
 
+On Windows, the sign-in, install and update commands of programs that npm installs start with `cmd /c`. PowerShell, the default terminal, picks npm's `.ps1` launcher for a bare `claude`, and the default execution policy blocks it. `cmd` finds the `.cmd` launcher or the `.exe`. Sage never changes the policy.
+
 ### 2. Fast startup, background pre-warming, and deterministic Refresh
 
 - **Persist version cache on disk:** Open `DisplayVersionCache::open_persisted(profile_dir.join("harness-versions.json"))` so warm launches skip redundant `--version` spawns when binary mtime and size are unchanged.

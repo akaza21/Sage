@@ -1,8 +1,11 @@
 use std::{
     borrow::Cow,
+    ffi::OsString,
     path::{Path, PathBuf},
     time::Duration,
 };
+
+use sage_core::win32_path::simplified;
 
 pub(crate) mod binary_cache;
 pub(crate) mod candidates;
@@ -88,6 +91,44 @@ pub struct KnownHarnessSpec {
 }
 
 #[cfg(windows)]
+macro_rules! through_cmd {
+    ($command:literal) => {
+        concat!("cmd /c ", $command)
+    };
+}
+#[cfg(not(windows))]
+macro_rules! through_cmd {
+    ($command:literal) => {
+        $command
+    };
+}
+
+pub fn npm_install_command(package: &str) -> String {
+    format!("{}{package}", through_cmd!("npm install -g "))
+}
+
+pub fn terminal_command(executable: &Path, args: &[OsString]) -> String {
+    let executable = quoted(&simplified(executable).to_string_lossy());
+    let call = if cfg!(windows) && executable.starts_with('"') {
+        "cmd /c call "
+    } else {
+        ""
+    };
+    let args = args.iter().map(|arg| quoted(&arg.to_string_lossy()));
+    let parts: Vec<String> = std::iter::once(executable).chain(args).collect();
+    format!("{call}{}", parts.join(" "))
+}
+
+fn quoted(raw: &str) -> String {
+    let is_plain = |c: char| c.is_alphanumeric() || "-_./\\:=".contains(c);
+    if !raw.chars().all(is_plain) && !raw.starts_with('"') {
+        format!("\"{raw}\"")
+    } else {
+        raw.to_owned()
+    }
+}
+
+#[cfg(windows)]
 const ANTIGRAVITY_INSTALL_COMMAND: &str = "irm https://antigravity.google/cli/install.ps1 | iex";
 #[cfg(not(windows))]
 const ANTIGRAVITY_INSTALL_COMMAND: &str =
@@ -140,10 +181,13 @@ const fn terminal_sign_in(command: &'static str, hint: &'static str) -> Option<K
 pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
     KnownHarnessSpec {
         binding_id: Some("codex-app-server"),
-        sign_in: terminal_sign_in("codex login", "Sign in to your Codex account."),
+        sign_in: terminal_sign_in(
+            through_cmd!("codex login"),
+            "Sign in to your Codex account.",
+        ),
         brand: Some(HarnessBrand::Codex),
-        install_command: Some("npm install -g @openai/codex"),
-        update_command: Some("npm install -g @openai/codex@latest"),
+        install_command: Some(through_cmd!("npm install -g @openai/codex")),
+        update_command: Some(through_cmd!("npm install -g @openai/codex@latest")),
         minimum_version: Some(sage_acp_protocol::codex_compatibility::CODEX_MIN_VERSION),
         config_dir_env_var: Some("CODEX_HOME"),
         ..KnownHarnessSpec::new("codex", HarnessExecutable::Codex)
@@ -151,42 +195,52 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
     KnownHarnessSpec {
         binding_id: Some("claude-code-sdk"),
         sign_in: Some(KnownHarnessSignIn {
-            command: "claude auth login",
+            command: through_cmd!("claude auth login"),
             hint: "Sign in to your Claude account.",
             status_check: Some(sage_domain::harness::HarnessSignInCheck::ClaudeCli),
         }),
         brand: Some(HarnessBrand::Claude),
         install_command: Some(CLAUDE_INSTALL_COMMAND),
-        update_command: Some("claude update"),
+        update_command: Some(through_cmd!("claude update")),
         minimum_version: Some(CLAUDE_MIN_VERSION),
         config_dir_env_var: Some("CLAUDE_CONFIG_DIR"),
         ..KnownHarnessSpec::new("claude-code", HarnessExecutable::Claude)
     },
     KnownHarnessSpec {
         binding_id: Some("pi-rpc"),
-        sign_in: terminal_sign_in("pi", "Then run /login."),
+        sign_in: terminal_sign_in(through_cmd!("pi"), "Then run /login."),
         brand: Some(HarnessBrand::Pi),
-        install_command: Some("npm install -g @earendil-works/pi-coding-agent"),
-        update_command: Some("npm install -g @earendil-works/pi-coding-agent@latest"),
+        install_command: Some(through_cmd!(
+            "npm install -g @earendil-works/pi-coding-agent"
+        )),
+        update_command: Some(through_cmd!(
+            "npm install -g @earendil-works/pi-coding-agent@latest"
+        )),
         minimum_version: Some(crate::BRIDGE_PI_VERSION),
         ..KnownHarnessSpec::new("pi", HarnessExecutable::Pi)
     },
     KnownHarnessSpec {
-        sign_in: terminal_sign_in("gemini", "Follow the sign-in prompts."),
-        install_command: Some("npm install -g @google/gemini-cli"),
-        update_command: Some("npm install -g @google/gemini-cli@latest"),
+        sign_in: terminal_sign_in(through_cmd!("gemini"), "Follow the sign-in prompts."),
+        install_command: Some(through_cmd!("npm install -g @google/gemini-cli")),
+        update_command: Some(through_cmd!("npm install -g @google/gemini-cli@latest")),
         ..KnownHarnessSpec::new("gemini-cli", HarnessExecutable::Gemini)
     },
     KnownHarnessSpec {
         binding_id: Some("opencode-acp"),
-        sign_in: terminal_sign_in("opencode auth login", "Choose the provider to sign in."),
+        sign_in: terminal_sign_in(
+            through_cmd!("opencode auth login"),
+            "Choose the provider to sign in.",
+        ),
         brand: Some(HarnessBrand::OpenCode),
-        install_command: Some("npm install -g opencode-ai"),
-        update_command: Some("npm install -g opencode-ai@latest"),
+        install_command: Some(through_cmd!("npm install -g opencode-ai")),
+        update_command: Some(through_cmd!("npm install -g opencode-ai@latest")),
         ..KnownHarnessSpec::new("opencode", HarnessExecutable::OpenCode)
     },
     KnownHarnessSpec {
-        sign_in: terminal_sign_in("cursor-agent login", "Sign in to Cursor Agent."),
+        sign_in: terminal_sign_in(
+            through_cmd!("cursor-agent login"),
+            "Sign in to Cursor Agent.",
+        ),
         install_command: CURSOR_AGENT_INSTALL_COMMAND,
         update_command: CURSOR_AGENT_INSTALL_COMMAND,
         ..KnownHarnessSpec::new("cursor-agent", HarnessExecutable::CursorAgent)

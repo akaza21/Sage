@@ -220,7 +220,7 @@ pub(super) struct GroupState {
     pub tx: f32,
     pub ty: f32,
     fallback: bool,
-    edge_label: bool,
+    pub edge_label: bool,
     default_color: Hsla,
     props: TextProps,
 }

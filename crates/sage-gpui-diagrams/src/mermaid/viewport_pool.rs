@@ -25,6 +25,7 @@ type StageKey = (DiagramId, ViewportKey);
 
 struct StageRaster {
     stage_id: String,
+    canvas: EntityId,
     chat_id: Option<String>,
     last_frame: u64,
     requested: StageKey,
@@ -110,8 +111,8 @@ pub fn viewport_raster_pool_bytes() -> usize {
     lock(&VIEWPORT_POOL).total_bytes()
 }
 
-pub(super) fn release_viewport_raster(stage_id: &str, cx: &mut App) {
-    drop_where(|entry| entry.stage_id == stage_id, cx);
+pub(super) fn release_viewport_rasters_of(canvas: EntityId, cx: &mut App) {
+    drop_where(|entry| entry.canvas == canvas, cx);
 }
 
 pub fn release_all_viewport_rasters(cx: &mut App) {
@@ -145,6 +146,7 @@ fn release_when_hidden(wb: &Entity<WorkbenchState>, cx: &mut App) {
 
 pub struct ViewportRasterRequest<'a> {
     pub stage_id: &'a str,
+    pub canvas: EntityId,
     pub src: &'a str,
     pub raw: bool,
     pub dark: bool,
@@ -171,12 +173,14 @@ pub fn viewport_raster_for_stage(
     let is_new = known.as_ref().is_none_or(|entry| entry.requested != want);
     let mut entry = known.unwrap_or_else(|| StageRaster {
         stage_id: req.stage_id.to_owned(),
+        canvas: req.canvas,
         chat_id: None,
         last_frame: 0,
         requested: want,
         drawn: None,
         generation: Arc::default(),
     });
+    entry.canvas = req.canvas;
     entry.chat_id = chat_id;
     entry.last_frame = pool.frame;
     let drawn = entry.drawn.as_ref().filter(|(key, _)| key.0 == id);
