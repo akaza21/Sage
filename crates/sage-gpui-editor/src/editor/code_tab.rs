@@ -44,6 +44,7 @@ use super::slots::EditorDiagramRender;
 pub(super) enum CodeTabEvent {
     CursorChanged,
     Focused,
+    ExitMarkdownPreview,
 }
 
 pub(super) struct CodeTabView {

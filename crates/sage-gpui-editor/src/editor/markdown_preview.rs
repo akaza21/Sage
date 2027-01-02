@@ -221,6 +221,7 @@ fn render_large_markdown_notice(
         .on_click(cx.listener(|this, _, window, cx| {
             this.md_preview.active = false;
             this.editor.update(cx, |ed, cx| ed.focus(window, cx));
+            cx.emit(super::code_tab::CodeTabEvent::ExitMarkdownPreview);
             cx.notify();
         }));
     div()

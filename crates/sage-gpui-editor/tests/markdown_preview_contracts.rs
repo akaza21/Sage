@@ -407,4 +407,16 @@ fn markdown_preview_toggle_keeps_focus_and_side_by_side_shares_unsaved_edits(
     draw(vcx);
     assert!(vcx.debug_bounds("editor-markdown-preview").is_none());
     assert!(vcx.debug_bounds("editor-markdown-preview-large").is_some());
+
+    // Clicking [Switch to Code] clears EditorView::markdown_previews so subsequent redraws stay in Code.
+    let back_to_code = vcx
+        .debug_bounds("editor-md-large-switch-code")
+        .unwrap()
+        .center();
+    vcx.simulate_click(back_to_code, Modifiers::default());
+    draw(vcx);
+    state.update(vcx, |_, cx| cx.notify());
+    draw(vcx);
+    assert!(vcx.debug_bounds("editor-markdown-preview-large").is_none());
+    assert!(vcx.debug_bounds("code-tab-editor-body").is_some());
 }

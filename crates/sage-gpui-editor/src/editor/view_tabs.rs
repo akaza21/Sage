@@ -149,8 +149,8 @@ impl EditorView {
         let (pid, res) = (pid.to_owned(), res.clone());
         self.state.update(cx, |st, cx| {
             if st.open_file_tab_for_project(pid, res.clone(), cx) {
-                st.editor_pending_line =
-                    Some((res, Some(Position::new(line.saturating_sub(1) as u32, 0))));
+                let pos = Some(Position::new(line.saturating_sub(1) as u32, 0));
+                st.editor_pending_line = Some((res, pos));
             }
         });
     }
@@ -175,12 +175,10 @@ impl EditorView {
             }
             return Some(view.clone());
         }
-        let (project_id, resource) = tab.kind.project_resource()?;
-        let (project_id, resource) = (project_id.to_owned(), resource.clone());
-        let state = self.state.clone();
+        let (pid, res) = tab.kind.project_resource()?;
+        let (project_id, resource, state) = (pid.to_owned(), res.clone(), self.state.clone());
         let document = self.document_of(&tab.id, cx).unwrap_or_else(|| {
-            let parked = self.parked_undo_history.take(&tab.id);
-            let id = tab.id.clone();
+            let (parked, id) = (self.parked_undo_history.take(&tab.id), tab.id.clone());
             let doc =
                 cx.new(|cx| CodeDocument::new(state.clone(), id, project_id, resource, parked, cx));
             cx.subscribe(&doc, |this, _, event: &DocumentEvent, cx| {
@@ -194,10 +192,18 @@ impl EditorView {
         let diagram = self.slots.render_diagram.clone();
         let view =
             cx.new(|cx| CodeTabView::new(state, at, document, (is_preview, diagram), window, cx));
-        let events = cx.subscribe(&view, |this, view, event: &CodeTabEvent, cx| match event {
-            CodeTabEvent::CursorChanged => cx.notify(),
-            CodeTabEvent::Focused => this.use_side(view.read(cx).side, cx),
-        });
+        let exit_key = key.clone();
+        let events = cx.subscribe(
+            &view,
+            move |this, view, event: &CodeTabEvent, cx| match event {
+                CodeTabEvent::CursorChanged => cx.notify(),
+                CodeTabEvent::Focused => this.use_side(view.read(cx).side, cx),
+                CodeTabEvent::ExitMarkdownPreview => {
+                    this.markdown_previews.remove(&exit_key);
+                    cx.notify();
+                }
+            },
+        );
         self.code_tabs.insert(key, (view.clone(), events));
         Some(view)
     }
@@ -370,21 +376,18 @@ impl EditorView {
                     _ => match (pending, parked) {
                         (Some((_, s)), _) => s,
                         (None, Some(p)) => p.scope,
-                        (None, None) => {
-                            let is_copy = state.read(cx).was_moved_or_split(&tab.id);
-                            is_copy
-                                .then(|| {
-                                    self.diff_tabs
-                                        .get(&(key.0.other(), key.1.clone()))
-                                        .and_then(|v| v.read(cx).scope.clone())
-                                        .or_else(|| {
-                                            self.parked_diff_places
-                                                .get(&(key.0.other(), key.1.clone()))
-                                                .and_then(|p| p.scope.clone())
-                                        })
+                        (None, None) if state.read(cx).was_moved_or_split(&tab.id) => {
+                            let other = (key.0.other(), key.1.clone());
+                            self.diff_tabs
+                                .get(&other)
+                                .and_then(|v| v.read(cx).scope.clone())
+                                .or_else(|| {
+                                    self.parked_diff_places
+                                        .get(&other)
+                                        .and_then(|p| p.scope.clone())
                                 })
-                                .flatten()
                         }
+                        (None, None) => None,
                     },
                 };
                 let (id, pid, res) = (tab.id.clone(), project_id.clone(), resource.clone());
