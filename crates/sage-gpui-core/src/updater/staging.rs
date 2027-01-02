@@ -1,8 +1,8 @@
 //! Bounded update download, SHA-256 verification, staging, and install receipt reconciliation.
 
 use std::fs::{self, File};
-use std::io::{self, Read as _, Write as _};
-use std::path::{Path, PathBuf};
+use std::io::{self, Write as _};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -11,12 +11,10 @@ use sha2::{Digest as _, Sha256};
 use super::archive::{MAX_UPDATE_BYTES, copy_bounded, extract_archive};
 use super::feed::open_validated_stream;
 use super::{
-    CurrentBuild, INSTALL_RECEIPT_FILE, InstallReceipt, OfferLocation, PlatformAsset, ReleaseOffer,
-    StagedUpdate, UpdateError, UpdateStartupNotice, hex_lower, now_epoch_ms, sha256_file,
-    short_hash, write_file_atomic,
+    OfferLocation, PlatformAsset, ReleaseOffer, StagedHelper, StagedUpdate, UpdateError, hex_lower,
+    now_epoch_ms, sha256_file, short_hash, verify_sha256,
 };
 
-const MAX_RECEIPT_BYTES: u64 = 16 * 1024;
 const COPY_BUF_BYTES: usize = 64 * 1024;
 const DOWNLOAD_OVERALL_TIMEOUT: Duration = Duration::from_secs(1800);
 static STAGE_ATTEMPT_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -135,9 +133,11 @@ fn stage_into_dir(
         };
         if name.starts_with("sage-host-") && path.is_file() {
             mark_executable(&path)?;
-            helper_binaries.push(path);
+            let sha256 = sha256_file(&path)?;
+            helper_binaries.push(StagedHelper { path, sha256 });
         }
     }
+    helper_binaries.sort_by(|a, b| a.path.cmp(&b.path));
     let binary_sha256 = sha256_file(&staged_binary)?;
     Ok(StagedUpdate {
         version: offer.version.clone(),
@@ -258,98 +258,10 @@ fn copy_and_verify(
     Ok(())
 }
 
-fn verify_sha256(expected: &str, actual: &str) -> Result<(), UpdateError> {
-    if expected.eq_ignore_ascii_case(actual) {
-        Ok(())
-    } else {
-        Err(UpdateError::ChecksumMismatch {
-            expected: expected.to_ascii_lowercase(),
-            actual: actual.to_ascii_lowercase(),
-        })
-    }
-}
-
-pub fn write_install_receipt(
-    profile_dir: &Path,
-    receipt: &InstallReceipt,
-) -> Result<(), UpdateError> {
-    let payload = serde_json::to_vec(receipt).map_err(|e| UpdateError::Io(e.to_string()))?;
-    write_file_atomic(&profile_dir.join(INSTALL_RECEIPT_FILE), &payload)
-}
-
-pub fn read_install_receipt(profile_dir: &Path) -> Option<InstallReceipt> {
-    let path = profile_dir.join(INSTALL_RECEIPT_FILE);
-    if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
-        return None;
-    }
-    let file = File::open(&path).ok()?;
-    let mut raw = String::new();
-    file.take(MAX_RECEIPT_BYTES).read_to_string(&mut raw).ok()?;
-    serde_json::from_str(&raw).ok()
-}
-
-pub fn prune_stale_staged_dirs(profile_dir: &Path) {
-    let staged_root = profile_dir.join("updates").join("staged");
-    if fs::symlink_metadata(&staged_root).is_ok_and(|m| m.file_type().is_symlink()) {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(&staged_root) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if fs::symlink_metadata(&path).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir()) {
-            let _ = fs::remove_dir_all(&path);
-        }
-    }
-}
-
-pub fn reconcile_startup_install_receipt(
-    profile_dir: &Path,
-    current: &CurrentBuild,
-) -> Option<UpdateStartupNotice> {
-    let receipt = read_install_receipt(profile_dir)?;
-    let _ = fs::remove_file(profile_dir.join(INSTALL_RECEIPT_FILE));
-    prune_stale_staged_dirs(profile_dir);
-    let prev_path = PathBuf::from(format!("{}.prev", receipt.target_exe));
-    let matched = current
-        .exe_sha256
-        .as_deref()
-        .is_some_and(|sha| sha.eq_ignore_ascii_case(&receipt.target_sha256));
-    if matched {
-        let _ = fs::remove_file(&prev_path);
-        cleanup_prev_helpers(Path::new(&receipt.target_exe));
-        Some(UpdateStartupNotice::Succeeded {
-            version: receipt.target_version,
-        })
-    } else {
-        Some(UpdateStartupNotice::Failed {
-            target_version: receipt.target_version,
-            detail:
-                "Sage restarted on the previous build; the update did not replace the executable."
-                    .to_owned(),
-        })
-    }
-}
-
-fn cleanup_prev_helpers(target_exe: &Path) {
-    let Some(parent) = target_exe.parent() else {
-        return;
-    };
-    let Ok(entries) = fs::read_dir(parent) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.starts_with("sage-host-") && n.ends_with(".prev"))
-        {
-            let _ = fs::remove_file(path);
-        }
-    }
-}
+pub use super::receipt::{
+    prune_stale_staged_dirs, read_install_receipt, reconcile_startup_install_receipt,
+    verify_staged_update, write_install_receipt,
+};
 
 fn ensure_plain_dir(dir: &Path) -> Result<(), UpdateError> {
     if fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink()) {

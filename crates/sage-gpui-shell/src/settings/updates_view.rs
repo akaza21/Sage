@@ -112,7 +112,7 @@ fn state_view(
             )),
             vec![cancel(cx)],
         ),
-        UpdateState::ReadyToInstall(staged) => {
+        UpdateState::ReadyToInstall { staged, error } => {
             let restart = upd_btn(
                 "settings-updates-restart",
                 "Restart to update",
@@ -120,17 +120,21 @@ fn state_view(
                 p,
                 cx.listener(|t, _, w, cx| t.restart_to_apply_update(w, cx)),
             );
-            let detail = format!(
-                "{} verified (SHA-256 {}). Restart Sage to finish updating.",
-                staged.label,
-                short_hash(&staged.binary_sha256)
-            );
-            (
-                "Ready to restart",
-                p.success,
-                Some((detail, p.text_primary)),
-                vec![restart],
-            )
+            let (badge, badge_color, detail, detail_color) = if let Some(err) = error {
+                ("Restart failed", p.danger, err.clone(), p.danger)
+            } else {
+                (
+                    "Ready to restart",
+                    p.success,
+                    format!(
+                        "{} verified (SHA-256 {}). Restart Sage to finish updating.",
+                        staged.label,
+                        short_hash(&staged.binary_sha256)
+                    ),
+                    p.text_primary,
+                )
+            };
+            (badge, badge_color, Some((detail, detail_color)), vec![restart])
         }
         UpdateState::Applying { label } => (
             "Restarting",

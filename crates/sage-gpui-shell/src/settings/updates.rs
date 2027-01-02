@@ -161,7 +161,10 @@ impl SettingsView {
                 }
             }
             let next = match bg.await {
-                Ok(Ok(staged)) => UpdateState::ReadyToInstall(staged),
+                Ok(Ok(staged)) => UpdateState::ReadyToInstall {
+                    staged,
+                    error: None,
+                },
                 Ok(Err(err)) => UpdateState::Error(err.to_string()),
                 Err(_) => UpdateState::Error("Update download stopped unexpectedly.".into()),
             };
@@ -183,16 +186,24 @@ impl SettingsView {
     }
 
     pub(super) fn restart_to_apply_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let UpdateState::ReadyToInstall(staged) = self.updates.state.clone() else {
+        let UpdateState::ReadyToInstall { staged, .. } = self.updates.state.clone() else {
             return;
         };
         let label = staged.label.clone();
         match request_quit_for_update(&self.state, staged.clone(), window, cx) {
             Ok(UpdateQuitOutcome::Quitting) => self.updates.state = UpdateState::Applying { label },
             Ok(UpdateQuitOutcome::Confirming) => {
-                self.updates.state = UpdateState::ReadyToInstall(staged);
+                self.updates.state = UpdateState::ReadyToInstall {
+                    staged,
+                    error: None,
+                };
             }
-            Err(err) => self.updates.state = UpdateState::Error(err.to_string()),
+            Err(err) => {
+                self.updates.state = UpdateState::ReadyToInstall {
+                    staged,
+                    error: Some(err.to_string()),
+                };
+            }
         }
         cx.notify();
     }
